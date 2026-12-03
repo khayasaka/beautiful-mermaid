@@ -11,15 +11,15 @@ import { colorizeText } from './ansi.ts'
 // ASCII renderer — Gantt
 //
 // One row per task: its name, then its bar along a time axis of fixed width,
-// then its tags written out, since a plain-text drawing has no colors to tell
-// them apart. Section headings stand on rows of their own, and the axis with
-// its tick labels closes the chart:
+// then its tags written out right after the bar, since a plain-text drawing
+// has no colors to tell them apart. Section headings stand on rows of their
+// own, and the axis with its tick labels closes the chart:
 //
 //   Design
-//     Requirements │███                     done
-//     Screens      │   ▓▓▓▓▓▓               active
+//     Requirements │███ done
+//     Screens      │   ▓▓▓▓▓▓ active
 //   Build
-//     API          │         ██████         crit
+//     API          │         ██████ crit
 //     Go/no-go     │               ◆
 //                  └──┬───────┬───────┬──
 //                     12/07   12/14   12/21
@@ -28,8 +28,11 @@ import { colorizeText } from './ansi.ts'
 // are not marked.
 // ============================================================================
 
-/** Columns the time axis takes. */
-const AXIS_WIDTH = 60
+/**
+ * Columns the time axis takes: with names of about 14 columns and a bar
+ * ending at the axis's end with its tags, a chart fits an 80-column terminal.
+ */
+const AXIS_WIDTH = 48
 
 /** The bar character a task takes. */
 function barChar(task: GanttTask, useAscii: boolean): string {
@@ -90,10 +93,9 @@ export function renderGanttAscii(
         const end = Math.max(start + 1, col(task.renderEnd))
         bar = ' '.repeat(start) + colored(barChar(task, useAscii).repeat(end - start), task)
       }
-      // Tags are written after the bar; a milestone's shows in its mark
+      // Tags are written right after the bar; a milestone's shows in its mark
       const tags = task.tags.filter(tag => tag !== 'milestone')
-      const visible = bar.replace(/\x1b\[[0-9;]*m/g, '').length
-      const tail = tags.length > 0 ? ' '.repeat(Math.max(1, AXIS_WIDTH + 2 - visible)) + tags.join(' ') : ''
+      const tail = tags.length > 0 ? ` ${tags.join(' ')}` : ''
       out.push(`${(indent + task.name).padEnd(nameW)} ${V}${bar}${tail}`.trimEnd())
     }
   }

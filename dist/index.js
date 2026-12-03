@@ -6862,7 +6862,7 @@ function renderGanttSvg(positioned, colors, font = "Inter", transparent = false)
 }
 
 // src/ascii/gantt.ts
-var AXIS_WIDTH = 60;
+var AXIS_WIDTH = 48;
 function barChar(task, useAscii) {
   if (task.tags.includes("done")) return useAscii ? "-" : "\u2591";
   if (task.tags.includes("active")) return useAscii ? "=" : "\u2593";
@@ -6907,8 +6907,7 @@ function renderGanttAscii(text, config, colorMode = "none", theme = { fg: "", bo
         bar = " ".repeat(start) + colored(barChar(task, useAscii).repeat(end - start), task);
       }
       const tags = task.tags.filter((tag) => tag !== "milestone");
-      const visible = bar.replace(/\x1b\[[0-9;]*m/g, "").length;
-      const tail = tags.length > 0 ? " ".repeat(Math.max(1, AXIS_WIDTH + 2 - visible)) + tags.join(" ") : "";
+      const tail = tags.length > 0 ? ` ${tags.join(" ")}` : "";
       out.push(`${(indent + task.name).padEnd(nameW)} ${V}${bar}${tail}`.trimEnd());
     }
   }
