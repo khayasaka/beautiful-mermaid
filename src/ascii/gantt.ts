@@ -24,8 +24,9 @@ import { colorizeText } from './ansi.ts'
 //                  └──┬───────┬───────┬──
 //                     12/07   12/14   12/21
 //
-// A done task's bar is light (░), an active one's dense (▓). Excluded days
-// are not marked.
+// A done task's bar is light (░), an active one's dense (▓). A vertical
+// marker (`vert`) is a dotted column (┆) through the rows, its name on a line
+// above them. Excluded days are not marked.
 // ============================================================================
 
 /**
@@ -79,24 +80,43 @@ export function renderGanttAscii(
   const out: string[] = []
   if (diagram.title) out.push(diagram.title, '')
 
+  // Vertical markers: a dotted column through the task rows, and the names on
+  // a line above them, each starting over its column. A name that would run
+  // into the one before is left out
+  const markerCols = diagram.markers.map(marker => ({ name: marker.name, at: Math.min(AXIS_WIDTH - 1, col(marker.at)) }))
+  if (markerCols.length > 0) {
+    let names = ''
+    for (const { name, at } of [...markerCols].sort((a, b) => a.at - b.at)) {
+      if (names.length > 0 && names.length + 1 > at) continue
+      names = names.padEnd(at) + name
+    }
+    out.push(`${' '.repeat(nameW)}  ${names}`)
+  }
+  const blank = Array.from({ length: AXIS_WIDTH }, () => ' ')
+  for (const { at } of markerCols) blank[at] = useAscii ? ':' : '┆'
+
   for (const section of diagram.sections) {
     if (section.name) out.push(section.name)
     for (const task of section.tasks) {
-      let bar: string
+      let start: number
+      let mark: string
       if (task.tags.includes('milestone')) {
         // At the middle of its span, as in the SVG
-        const at = Math.min(AXIS_WIDTH - 1, col((task.start + task.renderEnd) / 2))
-        bar = ' '.repeat(at) + colored(milestone, task)
+        start = Math.min(AXIS_WIDTH - 1, col((task.start + task.renderEnd) / 2))
+        mark = milestone
       } else {
-        const start = Math.min(AXIS_WIDTH - 1, col(task.start))
+        start = Math.min(AXIS_WIDTH - 1, col(task.start))
         // A task with no length still shows as one character
         const end = Math.max(start + 1, col(task.renderEnd))
-        bar = ' '.repeat(start) + colored(barChar(task, useAscii).repeat(end - start), task)
+        mark = barChar(task, useAscii).repeat(end - start)
       }
-      // Tags are written right after the bar; a milestone's shows in its mark
+      // Tags are written right after the bar; a milestone's shows in its mark.
+      // The bar and its tags cover the marker columns they cross
       const tags = task.tags.filter(tag => tag !== 'milestone')
       const tail = tags.length > 0 ? ` ${tags.join(' ')}` : ''
-      out.push(`${(indent + task.name).padEnd(nameW)} ${V}${bar}${tail}`.trimEnd())
+      const before = blank.slice(0, start).join('')
+      const after = blank.slice(start + mark.length + tail.length).join('')
+      out.push(`${(indent + task.name).padEnd(nameW)} ${V}${before}${colored(mark, task)}${tail}${after}`.trimEnd())
     }
   }
 
@@ -104,7 +124,7 @@ export function renderGanttAscii(
   // A label that would run into the one before is left out
   const sample = formatAxis(from, diagram.axisFormat)
   const room = Math.max(2, Math.floor(AXIS_WIDTH / (sample.length + 2)))
-  const ticks = chooseTicks(from, to, room).map(t => ({ at: col(t), label: formatAxis(t, diagram.axisFormat) }))
+  const ticks = chooseTicks(diagram, from, to, room).map(t => ({ at: col(t), label: formatAxis(t, diagram.axisFormat) }))
   const axis: string[] = Array.from({ length: AXIS_WIDTH + 1 }, () => H)
   for (const { at } of ticks) axis[Math.min(at, AXIS_WIDTH)] = tick
   let labels = ''

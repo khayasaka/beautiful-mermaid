@@ -116,4 +116,52 @@ describe('gantt – layout', () => {
     expect(Number.isFinite(p.tasks[0]!.x)).toBe(true)
     expect(p.width).toBeGreaterThan(0)
   })
+
+  it('places ticks at the tickInterval, leaving out labels that would run together', () => {
+    const p = layout('gantt\n  tickInterval 1day\n  t :2024-01-01, 20d')
+    expect(p.ticks).toHaveLength(21)
+    const shown = p.ticks.filter(tick => tick.label)
+    expect(shown.length).toBeGreaterThan(1)
+    expect(shown.length).toBeLessThan(21)
+    expect(shown[0]!.label).toBe('2024-01-01')
+  })
+
+  it('starts week ticks on the weekday given', () => {
+    const p = layout('gantt\n  tickInterval 1week\n  weekday wednesday\n  axisFormat %a\n  t :2024-01-01, 6w')
+    expect(p.ticks.length).toBeGreaterThan(1)
+    expect(p.ticks.every(tick => tick.label === 'Wed')).toBe(true)
+    const auto = layout('gantt\n  weekday sunday\n  axisFormat %a %d\n  t :2024-01-01, 8w')
+    expect(auto.ticks.every(tick => tick.label.startsWith('Sun'))).toBe(true)
+  })
+
+  it('picks ticks to fit when the tickInterval gives far too many', () => {
+    const p = layout('gantt\n  tickInterval 1millisecond\n  t :2024-01-01, 1y')
+    expect(p.ticks.length).toBeLessThan(20)
+    expect(p.ticks.every(tick => tick.label)).toBe(true)
+  })
+
+  it('places markers by time, with a row for their names above the chart', () => {
+    const plain = layout('gantt\n  t :2024-01-01, 4d')
+    const marked = layout('gantt\n  t :2024-01-01, 4d\n  Mid :vert, 2024-01-03, 0d')
+    expect(marked.markers).toHaveLength(1)
+    expect(marked.markers[0]!.x).toBeCloseTo((marked.tasks[0]!.x * 2 + marked.tasks[0]!.width) / 2, 5)
+    expect(marked.chart.y - plain.chart.y).toBe(22)
+    expect(marked.markerLabelY).toBeLessThan(marked.chart.y)
+  })
+
+  it('widens the chart for a label centered near its right end', () => {
+    const narrow = layout('gantt\n  axisFormat %d\n  tickInterval 1day\n  t :2024-01-01, 4d')
+    const wide = layout('gantt\n  axisFormat %Y-%m-%d %A\n  tickInterval 1day\n  t :2024-01-01, 4d')
+    expect(wide.width).toBeGreaterThan(narrow.width)
+    expect(narrow.width).toBe(narrow.chart.x + narrow.chart.width + 24)
+  })
+})
+
+describe('gantt – vertical markers in SVG', () => {
+  it('draws a line and the name, after the bars', async () => {
+    const svg = await renderMermaid('gantt\n  t :2024-01-01, 4d\n  Deadline :vert, 2024-01-03, 0d')
+    expect(svg).toContain('class="gantt-marker"')
+    expect(svg).toContain('class="gantt-marker-label">Deadline<')
+    expect(svg.indexOf('class="gantt-marker"')).toBeGreaterThan(svg.lastIndexOf('class="gantt-task"'))
+  })
 })

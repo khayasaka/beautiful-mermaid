@@ -242,3 +242,68 @@ describe('parseGanttDiagram', () => {
     expect(() => parseGanttDiagram(preprocess('gantt\n  a :a, after b, 1d\n  b :b, after a, 1d'))).toThrow('depends on itself')
   })
 })
+
+describe('parseGanttDiagram – ticks and markers', () => {
+  it('reads tickInterval and weekday, and leaves out a tickInterval Mermaid does not take', () => {
+    const d = parseGanttDiagram(preprocess('gantt\n  tickInterval 2week\n  weekday wednesday\n  t :2024-01-01, 1d'))
+    expect(d.tickInterval).toEqual({ count: 2, unit: 'week' })
+    expect(d.weekStart).toBe(3)
+    const odd = parseGanttDiagram(preprocess('gantt\n  tickInterval 1decade\n  t :2024-01-01, 1d'))
+    expect(odd.tickInterval).toBeUndefined()
+    // Weeks start on Mondays when weekday is left out
+    expect(odd.weekStart).toBe(1)
+  })
+
+  it('reads a task whose name starts with weekday or tickInterval as a task', () => {
+    const d = parseGanttDiagram(preprocess('gantt\n  weekday review :2024-01-01, 1d\n  tickInterval check :1d'))
+    expect(d.sections[0]!.tasks.map(t => t.name)).toEqual(['weekday review', 'tickInterval check'])
+  })
+
+  it('turns vert tasks into markers that stay in the order of tasks, as in the Mermaid docs', () => {
+    const d = parseGanttDiagram(preprocess(`
+      gantt
+        dateFormat HH:mm
+        axisFormat %H:%M
+        Initial vert : vert, v1, 17:30, 2m
+        Task A : 3m
+        Task B : 8m
+        Final vert : vert, v2, 17:58, 4m
+    `))
+    expect(d.markers.map(m => [m.id, m.name, iso(m.at)])).toEqual([
+      ['v1', 'Initial vert', '1970-01-01T17:30:00'],
+      ['v2', 'Final vert', '1970-01-01T17:58:00'],
+    ])
+    // Task A starts where the marker before it ends
+    const tasks = d.sections[0]!.tasks
+    expect(tasks.map(t => [t.name, iso(t.start), iso(t.end)])).toEqual([
+      ['Task A', '1970-01-01T17:32:00', '1970-01-01T17:35:00'],
+      ['Task B', '1970-01-01T17:35:00', '1970-01-01T17:43:00'],
+    ])
+    expect(d.sections).toHaveLength(1)
+  })
+
+  it('lets a task refer to a marker', () => {
+    const d = parseGanttDiagram(preprocess('gantt\n  section S\n  Kickoff :vert, k, 2024-01-03, 0d\n  Work :after k, 2d'))
+    expect(iso(d.sections[0]!.tasks[0]!.start)).toBe('2024-01-03T00:00:00')
+  })
+})
+
+describe('formatAxis – the rest of the directives', () => {
+  // Tuesday, the 65th day of 2024 (a year that began on a Monday)
+  const ms = utc('2024-03-05T07:08:09')
+  it('writes weeks of the year, weekday numbers and 12-hour times', () => {
+    expect(formatAxis(ms, '%U %W %w')).toBe('09 10 2')
+    expect(formatAxis(ms, '%I %p')).toBe('07 AM')
+    expect(formatAxis(utc('2024-03-05T00:30:00'), '%I %p')).toBe('12 AM')
+    expect(formatAxis(utc('2024-03-05T15:00:00'), '%-I %p')).toBe('3 PM')
+    // A Sunday before the year's first Monday is in week 00 of %W, week 01 of %U
+    expect(formatAxis(utc('2023-01-01T00:00:00'), '%U %W')).toBe('01 00')
+  })
+
+  it('writes %c, %x, %X and %Z as the Mermaid docs give them', () => {
+    expect(formatAxis(ms, '%c')).toBe('Tue Mar  5 07:08:09 2024')
+    expect(formatAxis(ms, '%x')).toBe('03/05/2024')
+    expect(formatAxis(ms, '%X')).toBe('07:08:09')
+    expect(formatAxis(ms, '%Z')).toBe('+0000')
+  })
+})

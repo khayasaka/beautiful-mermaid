@@ -1,4 +1,4 @@
-import type { GanttDiagram, GanttSection, GanttTag, GanttTask } from './types.ts'
+import type { GanttDiagram, GanttMarker, GanttSection, GanttTag, GanttTask, GanttTickUnit } from './types.ts'
 import { addDuration, parseDate, parseDuration, parseExcludes, skipExcluded } from './dates.ts'
 
 // ============================================================================
@@ -10,17 +10,19 @@ import { addDuration, parseDate, parseDuration, parseExcludes, skipExcluded } fr
 //   dateFormat <dayjs format>        — default YYYY-MM-DD
 //   axisFormat <d3 format>           — default %Y-%m-%d
 //   excludes <words>                 — weekends, weekday names, dates; lines add up
+//   tickInterval <n><unit>           — 1day, 2week, 15minute…; another value is left out
+//   weekday <name>                   — the day week ticks start on (Monday when left out)
 //   section <name>
 //   <task name> : [tags,] [id,] [start,] end
-//       tags   done, active, crit, milestone (first)
+//       tags   done, active, crit, milestone, vert (first); a `vert` task is
+//              a vertical marker at its start, not a row
 //       start  a date, or `after <id> [<id>...]`: the latest end of those
 //              tasks; left out, the end of the task before
 //       end    a date, a duration (3d, 1.5w, 20h), or `until <id> [<id>...]`:
 //              the earliest start of those tasks
 //
-// Read and left out: accTitle, accDescr, click, call, todayMarker,
-// tickInterval, weekday, weekend, includes, inclusiveEndDates, topAxis,
-// displayMode, and tasks tagged `vert`.
+// Read and left out: accTitle, accDescr, click, call, todayMarker, weekend,
+// includes, inclusiveEndDates, topAxis, displayMode.
 //
 // Where Mermaid falls back on today (a reference to no task, a first task
 // with no start), this throws instead, as it does for a date it can't read:
@@ -29,9 +31,17 @@ import { addDuration, parseDate, parseDuration, parseExcludes, skipExcluded } fr
 
 const TAGS: ReadonlySet<string> = new Set(['done', 'active', 'crit', 'milestone'])
 
-// `weekday` and `weekend` only as Mermaid writes them, so a task named
-// "weekday review" is still read
-const IGNORED = /^(?:(?:accTitle|accDescr|click|call|todayMarker|tickInterval|includes|inclusiveEndDates|topAxis|displayMode)\b|weekday\s+\w+day$|weekend\s+(?:friday|saturday)$)/i
+// `weekend` only as Mermaid writes it, so a task named "weekend plans" is still read
+const IGNORED = /^(?:(?:accTitle|accDescr|click|call|todayMarker|includes|inclusiveEndDates|topAxis|displayMode)\b|weekend\s+(?:friday|saturday)$)/i
+
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+
+// `weekday` and `tickInterval` lines, written as Mermaid takes them. A line
+// that only starts with the word, such as a task "weekday review : 1d", is a task
+const WEEKDAY_LINE = /^weekday\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/i
+const TICK_INTERVAL_LINE = /^tickInterval\s+(\S+)$/i
+// Mermaid's own pattern for a tick interval
+const TICK_INTERVAL = /^([1-9][0-9]*)(millisecond|second|minute|hour|day|week|month)$/
 
 /** A task as written, before its dates are worked out. */
 interface RawTask {
@@ -42,7 +52,8 @@ interface RawTask {
   start: string | undefined
   /** A date, a duration, or `until <ids>`. */
   end: string
-  section: GanttSection
+  /** The section a row goes in; none for a vertical marker. */
+  section: GanttSection | undefined
   /** Index in the order written, for "the task before". */
   index: number
 }
@@ -52,6 +63,8 @@ export function parseGanttDiagram(lines: string[]): GanttDiagram {
   let dateFormat = 'YYYY-MM-DD'
   let axisFormat = '%Y-%m-%d'
   const excludeWords: string[] = []
+  let tickInterval: GanttDiagram['tickInterval']
+  let weekStart = 1
   const sections: GanttSection[] = []
   const raw: RawTask[] = []
   let section: GanttSection | undefined
@@ -73,6 +86,19 @@ export function parseGanttDiagram(lines: string[]): GanttDiagram {
 
     if (/^gantt\b/i.test(line)) continue
     if (IGNORED.test(line)) continue
+
+    const weekday = WEEKDAY_LINE.exec(line)
+    if (weekday) {
+      weekStart = WEEKDAYS.indexOf(weekday[1]!.toLowerCase())
+      continue
+    }
+    const interval = TICK_INTERVAL_LINE.exec(line)
+    if (interval) {
+      // A value Mermaid doesn't take, such as 1decade, is left out, as Mermaid does
+      const match = TICK_INTERVAL.exec(interval[1]!)
+      if (match) tickInterval = { count: Number(match[1]), unit: match[2] as GanttTickUnit }
+      continue
+    }
 
     // Keywords are matched regardless of case, as in Mermaid's gantt lexer
     const keyword = /^(title|dateFormat|axisFormat|excludes|section)(?:\s+(.*))?$/i.exec(line)
@@ -101,13 +127,13 @@ export function parseGanttDiagram(lines: string[]): GanttDiagram {
       if (tag === 'vert') isVert = true
       else tags.push(tag as GanttTag)
     }
-    // A vertical marker is not drawn yet
-    if (isVert) continue
     if (items.length === 0 || items.length > 3 || items.some(item => item === '')) {
       throw new Error(`Gantt: cannot read the task "${line}"`)
     }
 
-    if (!section) {
+    // A vertical marker takes no row, but stays in the order of tasks, so a
+    // task after it with no start starts where it ends, as in Mermaid
+    if (!section && !isVert) {
       section = { name: '', tasks: [] }
       sections.push(section)
     }
@@ -121,7 +147,7 @@ export function parseGanttDiagram(lines: string[]): GanttDiagram {
       tags,
       start,
       end,
-      section,
+      section: isVert ? undefined : section,
       index: raw.length,
     })
   }
@@ -185,7 +211,12 @@ export function parseGanttDiagram(lines: string[]): GanttDiagram {
     return result
   }
 
-  for (const task of raw) task.section.tasks.push(resolve(task))
+  const markers: GanttMarker[] = []
+  for (const task of raw) {
+    const done = resolve(task)
+    if (task.section) task.section.tasks.push(done)
+    else markers.push({ id: done.id, name: done.name, at: done.start })
+  }
 
-  return { title, dateFormat, axisFormat, excludes, sections }
+  return { title, dateFormat, axisFormat, excludes, tickInterval, weekStart, sections, markers }
 }

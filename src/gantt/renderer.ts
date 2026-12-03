@@ -53,6 +53,8 @@ export function renderGanttSvg(
   .gantt-excluded { fill: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
   .gantt-grid { stroke: var(--_line); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.5; }
   .gantt-axis { stroke: var(--_line); stroke-width: 1; }
+  .gantt-marker { stroke: var(--_text-sec); stroke-width: 1.5; }
+  .gantt-marker-label { fill: var(--_text-sec); }
   .gantt-bar-active { fill: color-mix(in srgb, ${accent} 30%, var(--bg)); stroke: ${accent}; stroke-width: 1; }
   .gantt-bar-done { fill: ${doneFill}; stroke: ${doneStroke}; stroke-width: 1; }
   .gantt-bar-crit { fill: color-mix(in srgb, ${CRIT_COLOR} 22%, var(--bg)); stroke: ${CRIT_COLOR}; stroke-width: 2; }
@@ -83,6 +85,8 @@ export function renderGanttSvg(
   const bottom = chart.y + chart.height
   for (const tick of positioned.ticks) {
     parts.push(`<line x1="${r(tick.x)}" y1="${r(chart.y)}" x2="${r(tick.x)}" y2="${r(bottom)}" class="gantt-grid"/>`)
+    // A tick whose label would run into the one before has its line alone
+    if (!tick.label) continue
     parts.push(
       `<text x="${r(tick.x)}" y="${r(positioned.axisLabelY)}" text-anchor="middle" ` +
       `font-size="${FONT_SIZES.edgeLabel}" font-weight="${FONT_WEIGHTS.edgeLabel}" ` +
@@ -90,6 +94,18 @@ export function renderGanttSvg(
     )
   }
   parts.push(`<line x1="${r(chart.x)}" y1="${r(bottom)}" x2="${r(chart.x + chart.width)}" y2="${r(bottom)}" class="gantt-axis"/>`)
+
+  // Vertical markers: a line across the rows, the name above the chart.
+  // Added after the bars, so the line shows where it crosses one
+  const markerParts: string[] = []
+  for (const marker of positioned.markers) {
+    markerParts.push(`<line x1="${r(marker.x)}" y1="${r(chart.y)}" x2="${r(marker.x)}" y2="${r(bottom)}" class="gantt-marker"/>`)
+    markerParts.push(
+      `<text x="${r(marker.x)}" y="${r(positioned.markerLabelY)}" text-anchor="middle" ` +
+      `font-size="${FONT_SIZES.edgeLabel}" font-weight="${FONT_WEIGHTS.groupHeader}" ` +
+      `dy="${TEXT_BASELINE_SHIFT}" class="gantt-marker-label">${escapeXml(marker.name)}</text>`
+    )
+  }
 
   for (const section of positioned.sections) {
     if (!section.name) continue
@@ -131,6 +147,7 @@ export function renderGanttSvg(
     parts.push('</g>')
   }
 
+  parts.push(...markerParts)
   parts.push('</svg>')
   return parts.join('\n')
 }

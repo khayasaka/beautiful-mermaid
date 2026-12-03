@@ -83,4 +83,20 @@ describe('gantt – ASCII rendering', () => {
     // CRIT_COLOR #e5484d
     expect(row(art, 'API')).toContain('\x1b[38;2;229;72;77m')
   })
+
+  it('draws a vertical marker as a dotted column with its name above', () => {
+    const art = render('gantt\n  First  :a, 2024-01-01, 2d\n  Second :after a, 6d\n  Freeze :vert, 2024-01-05, 0d')
+    const lines = art.split('\n')
+    const nameLine = lines.find(line => line.includes('Freeze'))!
+    const at = nameLine.indexOf('Freeze')
+    // The column runs under the name's first letter where no bar covers it
+    expect(row(art, 'First')[at]).toBe('┆')
+    expect(row(art, 'Second')[at]).toBe('█')
+    expect(lines.indexOf(nameLine)).toBeLessThan(lines.indexOf(row(art, 'First')))
+  })
+
+  it('draws the marker column in ASCII characters when asked', () => {
+    const art = render('gantt\n  First :2024-01-01, 2d\n  Mark :vert, 2024-01-10, 0d', true)
+    expect(row(art, 'First')).toMatch(/:$/)
+  })
 })

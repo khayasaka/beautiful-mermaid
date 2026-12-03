@@ -54,6 +54,10 @@ export interface PositionedGantt {
   ticks: PositionedGanttTick[]
   /** Runs of excluded days, as x ranges inside the chart. */
   excluded: { x: number; width: number }[]
+  /** Vertical markers: a line across the chart at x, the name above it. */
+  markers: { name: string; x: number }[]
+  /** Center of the row the markers' names stand on, above the chart. */
+  markerLabelY: number
 }
 
 const GANTT = {
@@ -76,6 +80,8 @@ const GANTT = {
   tickGap: 24,
   /** Above this many days, excluded days are too thin to draw. */
   maxExcludedDays: 732,
+  /** Height of the row above the chart that holds the vertical markers' names. */
+  markerLabelHeight: 22,
 } as const
 
 const MINUTE = 60_000
@@ -109,48 +115,82 @@ const monthly = (months: number): Interval => {
   }
 }
 
-// 1970-01-05 was a Monday. Weeks start on Mondays, where d3's timeWeek (used
-// by Mermaid) starts them on Sundays: a Sunday tick falls in the middle of
-// the weekend that `excludes weekends` shades
-const MONDAY = 4 * DAY_MS
+// Where weeks starting on `weekStart` (0 Sunday to 6 Saturday) fall, from the
+// epoch, a Thursday. Weeks start on Mondays unless `weekday` says otherwise,
+// where d3's timeWeek (used by Mermaid) starts them on Sundays: a Sunday tick
+// falls in the middle of the weekend that `excludes weekends` shades
+const weekOffset = (weekStart: number): number => ((weekStart - 4 + 7) % 7) * DAY_MS
 
 /** Tick intervals from the finest to the coarsest. */
-const INTERVALS: Interval[] = [
+const intervals = (weekStart: number): Interval[] => [
   ...[1, 5, 15, 30].map(n => fixed(n * MINUTE)),
   ...[1, 3, 6, 12].map(n => fixed(n * HOUR)),
   fixed(DAY_MS),
   fixed(2 * DAY_MS),
-  fixed(7 * DAY_MS, MONDAY),
-  fixed(14 * DAY_MS, MONDAY),
+  fixed(7 * DAY_MS, weekOffset(weekStart)),
+  fixed(14 * DAY_MS, weekOffset(weekStart)),
   ...[1, 3, 6, 12, 24, 60, 120].map(monthly),
 ]
 
-const ticksOf = (interval: Interval, from: number, to: number): number[] => {
+/** The interval a `tickInterval` line names. */
+function namedInterval({ count, unit }: NonNullable<GanttDiagram['tickInterval']>, weekStart: number): Interval {
+  switch (unit) {
+    case 'millisecond': return fixed(count)
+    case 'second': return fixed(count * 1000)
+    case 'minute': return fixed(count * MINUTE)
+    case 'hour': return fixed(count * HOUR)
+    case 'day': return fixed(count * DAY_MS)
+    case 'week': return fixed(count * 7 * DAY_MS, weekOffset(weekStart))
+    case 'month': return monthly(count)
+  }
+}
+
+/**
+ * The ticks of `interval` between `from` and `to`, or undefined when there
+ * are more than `limit`: an interval far too fine for the span (1millisecond
+ * over a year) is given up early rather than counted out.
+ */
+const ticksOf = (interval: Interval, from: number, to: number, limit: number): number[] | undefined => {
   const ticks: number[] = []
-  for (let t = interval.first(from); t <= to; t = interval.next(t)) ticks.push(t)
+  for (let t = interval.first(from); t <= to; t = interval.next(t)) {
+    if (ticks.length === limit) return undefined
+    ticks.push(t)
+  }
   return ticks
 }
 
+/** A `tickInterval` that gives more ticks than this is left out, and ticks are picked to fit. */
+const MAX_NAMED_TICKS = 500
+
 /**
- * The tick times from the finest interval that gives at most `room` ticks
- * between `from` and `to`, or the coarsest interval's when none does. Shared
- * by the SVG layout and the ASCII renderer, so both mark the same times.
+ * The tick times: those of the chart's `tickInterval`, or else of the finest
+ * interval that gives at most `room` ticks between `from` and `to` (the
+ * coarsest when none does). Shared by the SVG layout and the ASCII renderer,
+ * so both mark the same times.
  */
-export function chooseTicks(from: number, to: number, room: number): number[] {
-  return (
-    INTERVALS.map(interval => ticksOf(interval, from, to)).find(list => list.length <= room)
-    ?? ticksOf(INTERVALS[INTERVALS.length - 1]!, from, to)
-  )
+export function chooseTicks(diagram: GanttDiagram, from: number, to: number, room: number): number[] {
+  if (diagram.tickInterval) {
+    const named = ticksOf(namedInterval(diagram.tickInterval, diagram.weekStart), from, to, MAX_NAMED_TICKS)
+    if (named) return named
+  }
+  const all = intervals(diagram.weekStart)
+  for (const interval of all) {
+    const ticks = ticksOf(interval, from, to, room)
+    if (ticks) return ticks
+  }
+  return ticksOf(all[all.length - 1]!, from, to, Infinity)!
 }
 
 /**
- * The time a chart spans: from the earliest start to the latest end. One with
- * no length gets a day, so it has a width.
+ * The time a chart spans: from the earliest start to the latest end, the
+ * vertical markers included. One with no length gets a day, so it has a width.
  */
 export function chartSpan(diagram: GanttDiagram): { from: number; to: number } {
   const all = diagram.sections.flatMap(section => section.tasks)
-  const from = all.length > 0 ? Math.min(...all.map(task => task.start)) : 0
-  let to = all.length > 0 ? Math.max(...all.map(task => Math.max(task.end, task.renderEnd))) : DAY_MS
+  const starts = [...all.map(task => task.start), ...diagram.markers.map(marker => marker.at)]
+  const ends = [...all.map(task => Math.max(task.end, task.renderEnd)), ...diagram.markers.map(marker => marker.at)]
+  const from = starts.length > 0 ? Math.min(...starts) : 0
+  let to = ends.length > 0 ? Math.max(...ends) : DAY_MS
   if (to <= from) to = from + DAY_MS
   return { from, to }
 }
@@ -176,6 +216,9 @@ export function layoutGanttDiagram(diagram: GanttDiagram, _options: RenderOption
   const xOf = (t: number): number => plotX + ((t - from) / (to - from)) * plotW
 
   let y = GANTT.padding + (diagram.title ? GANTT.titleHeight : 0)
+  // Vertical markers' names go on a row of their own above the chart
+  const markerLabelY = y + GANTT.markerLabelHeight / 2
+  if (diagram.markers.length > 0) y += GANTT.markerLabelHeight
   const chartY = y
   const sections: PositionedGanttSection[] = []
   const tasks: PositionedGanttTask[] = []
@@ -205,10 +248,20 @@ export function layoutGanttDiagram(diagram: GanttDiagram, _options: RenderOption
   }
   const chartH = y - chartY
 
-  // The finest interval whose labels fit side by side
+  // The chart's tickInterval, or the finest interval whose labels fit side by side
   const sample = formatAxis(from, diagram.axisFormat)
   const room = Math.max(2, Math.floor(plotW / (tickW(sample) + GANTT.tickGap)))
-  const ticks = chooseTicks(from, to, room).map(t => ({ x: xOf(t), label: formatAxis(t, diagram.axisFormat) }))
+  const ticks = chooseTicks(diagram, from, to, room).map(t => ({ x: xOf(t), label: formatAxis(t, diagram.axisFormat) }))
+  // A tickInterval can set ticks closer than their labels: a label that would
+  // run into the one before is left out, its grid line kept
+  let lastRight = -Infinity
+  for (const tick of ticks) {
+    const half = tickW(tick.label) / 2
+    if (tick.x - half < lastRight + GANTT.tickGap / 2) tick.label = ''
+    else lastRight = tick.x + half
+  }
+
+  const markers = diagram.markers.map(marker => ({ name: marker.name, x: xOf(marker.at) }))
 
   // Runs of excluded days, merged where they touch
   const excluded: { x: number; width: number }[] = []
@@ -225,7 +278,13 @@ export function layoutGanttDiagram(diagram: GanttDiagram, _options: RenderOption
   }
 
   const axisLabelY = y + GANTT.axisGap + GANTT.axisLabelHeight / 2
-  const width = chartX + GANTT.chartWidth + GANTT.padding
+  // Wide enough for a tick label or a marker's name centered near the chart's right end
+  const rightmost = Math.max(
+    chartX + GANTT.chartWidth,
+    ...ticks.filter(tick => tick.label).map(tick => tick.x + tickW(tick.label) / 2),
+    ...markers.map(marker => marker.x + tickW(marker.name) / 2),
+  )
+  const width = rightmost + GANTT.padding
   const height = y + GANTT.axisGap + GANTT.axisLabelHeight + GANTT.padding
 
   return {
@@ -239,5 +298,7 @@ export function layoutGanttDiagram(diagram: GanttDiagram, _options: RenderOption
     tasks,
     ticks,
     excluded,
+    markers,
+    markerLabelY,
   }
 }

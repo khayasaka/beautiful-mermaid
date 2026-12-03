@@ -32,10 +32,26 @@ export interface GanttSection {
   tasks: GanttTask[]
 }
 
+/** A `tickInterval` unit, as d3's time intervals name them. */
+export type GanttTickUnit = 'millisecond' | 'second' | 'minute' | 'hour' | 'day' | 'week' | 'month'
+
+/** A vertical marker: a task tagged `vert`, drawn as a line at its start rather than as a row. */
+export interface GanttMarker {
+  id: string
+  name: string
+  /** UTC milliseconds. */
+  at: number
+}
+
 export interface GanttDiagram {
   title?: string
   dateFormat: string
   axisFormat: string
   excludes: GanttExcludes
+  /** Set by `tickInterval`; ticks are picked to fit the labels when it is not. */
+  tickInterval?: { count: number; unit: GanttTickUnit }
+  /** The day weeks start on for ticks, 0 (Sunday) to 6: `weekday`, or Monday. */
+  weekStart: number
   sections: GanttSection[]
+  markers: GanttMarker[]
 }

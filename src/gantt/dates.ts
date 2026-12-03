@@ -211,12 +211,17 @@ export function skipExcluded(start: number, end: number, excludes: GanttExcludes
 const pad = (n: number, width: number, fill: string): string => String(n).padStart(width, fill)
 
 /**
- * Writes `ms` in the d3 `format`, for the directives `%Y %y %m %d %e %b %B
- * %a %A %H %M %S %L %j %%`, each taking d3's `-` (no padding), `_` (spaces)
- * or `0` (zeros) modifier. Any other directive is written as it stands.
+ * Writes `ms` in the d3 `format`, for the directives in Mermaid's gantt docs:
+ * `%a %A %b %B %c %d %e %H %I %j %L %m %M %p %S %U %w %W %x %X %y %Y %Z %%`,
+ * the numbers taking d3's `-` (no padding), `_` (spaces) or `0` (zeros)
+ * modifier. `%c`, `%x` and `%X` are written as the docs give them
+ * (`%a %b %e %H:%M:%S %Y`, `%m/%d/%Y`, `%H:%M:%S`), and `%Z` is `+0000`, as
+ * times are UTC. Any other directive is written as it stands.
  */
 export function formatAxis(ms: number, format: string): string {
   const date = new Date(ms)
+  const yearDay = (startOfDay(ms) - Date.UTC(date.getUTCFullYear(), 0, 1)) / DAY_MS
+  const weekday = date.getUTCDay()
   return format.replace(/%([-_0]?)(.)/g, (whole, modifier: string, directive: string) => {
     const number = (n: number, width: number, fill: string): string => {
       if (modifier === '-') return String(n)
@@ -230,13 +235,24 @@ export function formatAxis(ms: number, format: string): string {
       case 'e': return number(date.getUTCDate(), 2, ' ')
       case 'b': return MONTHS[date.getUTCMonth()]!.slice(0, 3)
       case 'B': return MONTHS[date.getUTCMonth()]!
-      case 'a': return WEEKDAYS[date.getUTCDay()]!.slice(0, 3)
-      case 'A': return WEEKDAYS[date.getUTCDay()]!
+      case 'a': return WEEKDAYS[weekday]!.slice(0, 3)
+      case 'A': return WEEKDAYS[weekday]!
       case 'H': return number(date.getUTCHours(), 2, '0')
       case 'M': return number(date.getUTCMinutes(), 2, '0')
       case 'S': return number(date.getUTCSeconds(), 2, '0')
       case 'L': return number(date.getUTCMilliseconds(), 3, '0')
-      case 'j': return number((startOfDay(ms) - Date.UTC(date.getUTCFullYear(), 0, 1)) / DAY_MS + 1, 3, '0')
+      case 'j': return number(yearDay + 1, 3, '0')
+      case 'I': return number(date.getUTCHours() % 12 || 12, 2, '0')
+      case 'p': return date.getUTCHours() < 12 ? 'AM' : 'PM'
+      case 'w': return String(weekday)
+      // Week of the year: the weeks begun by a Sunday (%U) or a Monday (%W) so
+      // far, as d3 counts them; the days before the first one are week 00
+      case 'U': return number(Math.floor((yearDay + 7 - weekday) / 7), 2, '0')
+      case 'W': return number(Math.floor((yearDay + 7 - ((weekday + 6) % 7)) / 7), 2, '0')
+      case 'c': return formatAxis(ms, '%a %b %e %H:%M:%S %Y')
+      case 'x': return formatAxis(ms, '%m/%d/%Y')
+      case 'X': return formatAxis(ms, '%H:%M:%S')
+      case 'Z': return '+0000'
       case '%': return '%'
       default: return whole
     }
