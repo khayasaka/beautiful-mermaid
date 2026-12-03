@@ -117,6 +117,17 @@ describe('gitGraph – layout', () => {
     expect(merge.d).toContain(`Q${f(m!.x)},${f(b!.y)}`)
   })
 
+  it('joins a cherry-pick to the commit it copies by an S-curve straight from it', () => {
+    const p = layout('gitGraph\n  commit id: "A"\n  branch b\n  commit id: "B"\n  commit id: "B2"\n  checkout main\n  cherry-pick id: "B"')
+    const b = p.commits.find(c => c.id === 'B')!
+    const pick = p.commits[p.commits.length - 1]!
+    const f = (n: number): string => String(Math.round(n * 10) / 10)
+    const mid = f((b.y + pick.y) / 2)
+    const edge = p.edges.find(e => e.isCherryPick)!
+    // It leaves B and reaches the cherry-pick across the lanes, not along B's lane
+    expect(edge.d).toBe(`M${f(b.x)},${f(b.y)} C${f(b.x)},${mid} ${f(pick.x)},${mid} ${f(pick.x)},${f(pick.y)}`)
+  })
+
   it('starts a branch lane where the branch was made', () => {
     const p = layout('gitGraph\n  commit id: "A"\n  commit id: "B"\n  branch b\n  commit')
     const commitB = p.commits.find(c => c.id === 'B')!

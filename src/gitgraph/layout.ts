@@ -13,8 +13,9 @@ import { estimateTextWidth, FONT_SIZES, FONT_WEIGHTS } from '../styles.ts'
 //
 // A commit whose first parent is on another lane is joined by a line that
 // leaves the parent across the lanes and turns along the commit's lane: a
-// branch starting. A merge's or cherry-pick's second parent is joined by a
-// line that runs along that parent's lane and turns across into the commit.
+// branch starting. A merge's second parent is joined by a line that runs
+// along that parent's lane and turns across into the commit. A cherry-pick
+// is joined to the commit it copies by an S-curve straight between them.
 // ============================================================================
 
 export interface PositionedGitCommit {
@@ -194,14 +195,29 @@ export function layoutGitGraph(graph: GitGraph, _options: RenderOptions = {}): P
       })
     }
     if (second) {
-      // A merge or cherry-pick: along the other commit's lane, then across into this one
       const op = placeOf.get(second)!
       const ol = laneAt(laneOf.get(second.branch)!)
-      edges.push({
-        branchIndex: laneOf.get(second.branch)!,
-        d: roundedPath([at(op, ol), at(cp, ol), at(cp, cl)], GIT.turnRadius),
-        isCherryPick: commit.kind === 'CHERRY_PICK',
-      })
+      if (commit.kind === 'CHERRY_PICK') {
+        // A cherry-pick: an S-curve straight from the commit it copies, leaving
+        // and arriving across the lanes. Running along the source's lane, as a
+        // merge does, would hide the dashes under that lane's solid line, so
+        // the curve would seem to start where it turns rather than at the source
+        const mid = (ol + cl) / 2
+        const [a, c1, c2, b] = [at(op, ol), at(op, mid), at(cp, mid), at(cp, cl)]
+        const f = (n: number): string => String(Math.round(n * 10) / 10)
+        edges.push({
+          branchIndex: laneOf.get(second.branch)!,
+          d: `M${f(a.x)},${f(a.y)} C${f(c1.x)},${f(c1.y)} ${f(c2.x)},${f(c2.y)} ${f(b.x)},${f(b.y)}`,
+          isCherryPick: true,
+        })
+      } else {
+        // A merge: along the other commit's lane, then across into this one
+        edges.push({
+          branchIndex: laneOf.get(second.branch)!,
+          d: roundedPath([at(op, ol), at(cp, ol), at(cp, cl)], GIT.turnRadius),
+          isCherryPick: false,
+        })
+      }
     }
   }
 
