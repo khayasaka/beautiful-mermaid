@@ -59,12 +59,15 @@ import { renderMindmapSvg } from './mindmap/renderer.ts'
 import { parseQuadrantDiagram } from './quadrant/parser.ts'
 import { layoutQuadrantDiagram } from './quadrant/layout.ts'
 import { renderQuadrantSvg } from './quadrant/renderer.ts'
+import { parseGanttDiagram } from './gantt/parser.ts'
+import { layoutGanttDiagram } from './gantt/layout.ts'
+import { renderGanttSvg } from './gantt/renderer.ts'
 
 /**
  * Detect the diagram type from the mermaid source text.
  * Returns the type keyword used for routing to the correct pipeline.
  */
-function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' {
+function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' {
   const firstLine = text.trim().split(/[\n;]/)[0]?.trim().toLowerCase() ?? ''
 
   if (/^xychart(-beta)?\b/.test(firstLine)) return 'xychart'
@@ -75,6 +78,7 @@ function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | '
   if (/^timeline(?:\s|$)/i.test(firstLine)) return 'timeline'
   if (/^mindmap(?:\s|$)/i.test(firstLine)) return 'mindmap'
   if (/^quadrantChart(?:\s|$)/i.test(firstLine)) return 'quadrant'
+  if (/^gantt(?:\s|$)/i.test(firstLine)) return 'gantt'
 
   // Default: flowchart/state (handled by parseMermaid internally)
   return 'flowchart'
@@ -186,6 +190,11 @@ function drawSVG(text: string, options: RenderOptions): string {
       const chart = parseQuadrantDiagram(lines)
       const positioned = layoutQuadrantDiagram(chart, options)
       return renderQuadrantSvg(positioned, colors, font, transparent)
+    }
+    case 'gantt': {
+      const diagram = parseGanttDiagram(lines)
+      const positioned = layoutGanttDiagram(diagram, options)
+      return renderGanttSvg(positioned, colors, font, transparent)
     }
     case 'flowchart':
     default: {

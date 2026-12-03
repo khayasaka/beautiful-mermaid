@@ -1,0 +1,111 @@
+import { describe, it, expect } from 'bun:test'
+import { renderMermaid } from '../index.ts'
+import { parseGanttDiagram } from '../gantt/parser.ts'
+import { layoutGanttDiagram } from '../gantt/layout.ts'
+
+const PLAN = `gantt
+  title Release plan
+  dateFormat YYYY-MM-DD
+  axisFormat %m/%d
+  excludes weekends
+  section Design
+    Requirements :done, req, 2026-12-01, 3d
+    Screens      :active, ui, after req, 4d
+  section Build
+    API          :crit, api, after ui, 5d
+    Tests        :crit, active, test, after api, 3d
+  section Release
+    Go/no-go     :milestone, rel, after test, 0d`
+
+const preprocess = (text: string): string[] =>
+  text.split('\n').map(l => l.trim()).filter(l => l.length > 0 && !l.startsWith('%%'))
+
+const layout = (text: string) => layoutGanttDiagram(parseGanttDiagram(preprocess(text)))
+
+describe('gantt – SVG rendering', () => {
+  it('renders the title, sections and task names', async () => {
+    const svg = await renderMermaid(PLAN)
+    expect(svg).toContain('<svg')
+    expect(svg).toContain('Release plan')
+    for (const text of ['Design', 'Build', 'Release', 'Requirements', 'Screens', 'API', 'Tests', 'Go/no-go']) {
+      expect(svg).toContain(text)
+    }
+  })
+
+  it('gives each bar the class of its tags', async () => {
+    const svg = await renderMermaid(PLAN)
+    expect(svg).toContain('class="gantt-bar-done"')
+    expect(svg).toContain('class="gantt-bar-active"')
+    expect(svg).toContain('class="gantt-bar-crit"')
+    expect(svg).toContain('class="gantt-bar-crit-active"')
+  })
+
+  it('groups each task with its id and section', async () => {
+    const svg = await renderMermaid(PLAN)
+    expect(svg).toContain('<g class="gantt-task" data-id="req" data-section="0">')
+    expect(svg).toContain('<g class="gantt-task" data-id="rel" data-section="2">')
+  })
+
+  it('draws a milestone as a diamond', async () => {
+    const svg = await renderMermaid(PLAN)
+    const milestone = svg.split('data-id="rel"')[1]!.split('</g>')[0]!
+    expect(milestone).toContain('<path d="M')
+    expect(milestone).not.toContain('<rect')
+  })
+
+  it('shades excluded days and writes ticks in the axisFormat', async () => {
+    const svg = await renderMermaid(PLAN)
+    expect(svg).toContain('class="gantt-excluded"')
+    expect(svg).toMatch(/class="gantt-tick-label">12\/\d\d</)
+  })
+
+  it('escapes text', async () => {
+    const svg = await renderMermaid('gantt\n  A <b> & "c" :2024-01-01, 1d')
+    expect(svg).toContain('A &lt;b&gt; &amp; &quot;c&quot;')
+  })
+
+  it('throws on a chart it cannot read, so the caller can show the code', async () => {
+    await expect(renderMermaid('gantt\n  t :a, after nowhere, 1d')).rejects.toThrow('refers to no task')
+  })
+})
+
+describe('gantt – layout', () => {
+  it('places bars by time and rows by order', () => {
+    const p = layout(`gantt
+      first  :a, 2024-01-01, 2d
+      second :b, after a, 2d`)
+    const [a, b] = p.tasks
+    expect(b!.y).toBeGreaterThan(a!.y)
+    expect(b!.x).toBeCloseTo(a!.x + a!.width, 5)
+    expect(b!.width).toBeCloseTo(a!.width, 5)
+  })
+
+  it('adds a heading row for a named section only', () => {
+    const unnamed = layout('gantt\n  t :2024-01-01, 1d')
+    const named = layout('gantt\n  section S\n  t :2024-01-01, 1d')
+    expect(named.tasks[0]!.y - unnamed.tasks[0]!.y).toBe(26)
+  })
+
+  it('starts week ticks on Mondays', () => {
+    const p = layout('gantt\n  axisFormat %a %d\n  t :2024-01-01, 8w')
+    expect(p.ticks.length).toBeGreaterThan(1)
+    expect(p.ticks.every(tick => tick.label.startsWith('Mon'))).toBe(true)
+  })
+
+  it('picks a finer interval for a shorter chart', () => {
+    const p = layout('gantt\n  dateFormat HH:mm\n  axisFormat %H:%M\n  t :09:00, 30m')
+    expect(p.ticks.map(tick => tick.label)).toEqual(['09:00', '09:05', '09:10', '09:15', '09:20', '09:25', '09:30'])
+  })
+
+  it('merges excluded days that touch', () => {
+    const p = layout('gantt\n  excludes weekends\n  t :2024-01-01, 14d')
+    // Two weekends inside two weeks, each one run of two days
+    expect(p.excluded).toHaveLength(2)
+  })
+
+  it('gives a chart with no length a width', () => {
+    const p = layout('gantt\n  m :milestone, 2024-01-01, 0d')
+    expect(Number.isFinite(p.tasks[0]!.x)).toBe(true)
+    expect(p.width).toBeGreaterThan(0)
+  })
+})
