@@ -62,12 +62,15 @@ import { renderQuadrantSvg } from './quadrant/renderer.ts'
 import { parseGanttDiagram } from './gantt/parser.ts'
 import { layoutGanttDiagram } from './gantt/layout.ts'
 import { renderGanttSvg } from './gantt/renderer.ts'
+import { parseGitGraph } from './gitgraph/parser.ts'
+import { layoutGitGraph } from './gitgraph/layout.ts'
+import { renderGitGraphSvg } from './gitgraph/renderer.ts'
 
 /**
  * Detect the diagram type from the mermaid source text.
  * Returns the type keyword used for routing to the correct pipeline.
  */
-function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' {
+function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' {
   const firstLine = text.trim().split(/[\n;]/)[0]?.trim().toLowerCase() ?? ''
 
   if (/^xychart(-beta)?\b/.test(firstLine)) return 'xychart'
@@ -79,6 +82,8 @@ function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | '
   if (/^mindmap(?:\s|$)/i.test(firstLine)) return 'mindmap'
   if (/^quadrantChart(?:\s|$)/i.test(firstLine)) return 'quadrant'
   if (/^gantt(?:\s|$)/i.test(firstLine)) return 'gantt'
+  // gitGraph, gitGraph: or gitGraph LR: (the line is lowercased above)
+  if (/^gitgraph(?:[\s:]|$)/.test(firstLine)) return 'gitgraph'
 
   // Default: flowchart/state (handled by parseMermaid internally)
   return 'flowchart'
@@ -195,6 +200,11 @@ function drawSVG(text: string, options: RenderOptions): string {
       const diagram = parseGanttDiagram(lines)
       const positioned = layoutGanttDiagram(diagram, options)
       return renderGanttSvg(positioned, colors, font, transparent)
+    }
+    case 'gitgraph': {
+      const graph = parseGitGraph(lines)
+      const positioned = layoutGitGraph(graph, options)
+      return renderGitGraphSvg(positioned, colors, font, transparent)
     }
     case 'flowchart':
     default: {

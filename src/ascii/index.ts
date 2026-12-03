@@ -30,6 +30,7 @@ import { renderTimelineAscii } from './timeline.ts'
 import { renderMindmapAscii } from './mindmap.ts'
 import { renderQuadrantAscii } from './quadrant.ts'
 import { renderGanttAscii } from './gantt.ts'
+import { renderGitGraphAscii } from './gitgraph.ts'
 import { detectColorMode, DEFAULT_ASCII_THEME, diagramColorsToAsciiTheme } from './ansi.ts'
 import type { AsciiConfig, AsciiTheme, ColorMode } from './types.ts'
 
@@ -65,7 +66,7 @@ export interface AsciiRenderOptions {
  * Detect the diagram type from the mermaid source text.
  * Mirrors the detection logic in src/index.ts for the SVG renderer.
  */
-function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' {
+function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' {
   const firstLine = text.trim().split('\n')[0]?.trim().toLowerCase() ?? ''
 
   if (/^xychart(-beta)?\b/.test(firstLine)) return 'xychart'
@@ -77,6 +78,8 @@ function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | '
   if (/^mindmap(?:\s|$)/i.test(firstLine)) return 'mindmap'
   if (/^quadrantChart(?:\s|$)/i.test(firstLine)) return 'quadrant'
   if (/^gantt(?:\s|$)/i.test(firstLine)) return 'gantt'
+  // gitGraph, gitGraph: or gitGraph LR: (the line is lowercased above)
+  if (/^gitgraph(?:[\s:]|$)/.test(firstLine)) return 'gitgraph'
 
   // Default: flowchart/state (handled by parseMermaid internally)
   return 'flowchart'
@@ -157,6 +160,9 @@ export function renderMermaidASCII(
 
     case 'gantt':
       return renderGanttAscii(text, config, colorMode, theme)
+
+    case 'gitgraph':
+      return renderGitGraphAscii(text, config, colorMode, theme)
 
     case 'flowchart':
     default: {
