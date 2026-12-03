@@ -40,15 +40,23 @@ describe('gantt – SVG rendering', () => {
     expect(svg).toContain('class="gantt-bar-crit-active"')
   })
 
-  it('groups each task with its id and section', async () => {
+  it('groups each task by its section, with its own id', async () => {
     const svg = await renderMermaid(PLAN)
-    expect(svg).toContain('<g class="gantt-task" data-id="req" data-section="0">')
-    expect(svg).toContain('<g class="gantt-task" data-id="rel" data-section="2">')
+    expect(svg).toContain('<g class="gantt-task" data-id="section-0" data-task="req">')
+    expect(svg).toContain('<g class="gantt-task" data-id="section-2" data-task="rel">')
+  })
+
+  it('writes a plain bar\'s colors as attributes, and only a plain bar\'s', async () => {
+    const svg = await renderMermaid(PLAN)
+    const plain = svg.split('data-task="rel"')[1]!.split('</g>')[0]!
+    expect(plain).toContain('fill="var(--_node-fill)" stroke="var(--_node-stroke)"')
+    const active = svg.split('data-task="ui"')[1]!.split('</g>')[0]!
+    expect(active).not.toContain('var(--_node-fill)')
   })
 
   it('draws a milestone as a diamond', async () => {
     const svg = await renderMermaid(PLAN)
-    const milestone = svg.split('data-id="rel"')[1]!.split('</g>')[0]!
+    const milestone = svg.split('data-task="rel"')[1]!.split('</g>')[0]!
     expect(milestone).toContain('<path d="M')
     expect(milestone).not.toContain('<rect')
   })

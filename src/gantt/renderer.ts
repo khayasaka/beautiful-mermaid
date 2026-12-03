@@ -8,9 +8,12 @@ import type { PositionedGantt, PositionedGanttTask } from './layout.ts'
 // Gantt — SVG renderer
 //
 // Plain bars take the box colors of the other diagrams (var(--_node-fill) /
-// var(--_node-stroke)); `active` tints a bar with the accent, `done` greys it
-// out, and `crit` outlines it in CRIT_COLOR, tinting it too unless it is also
-// active or done. Section bands alternate a faint fill so rows read across.
+// var(--_node-stroke)), written as attributes as the other diagrams' boxes
+// are, and are grouped by section with data-id, so a caller can give each
+// section its own color. `active` tints a bar with the accent, `done` greys
+// it out, and `crit` outlines it in CRIT_COLOR, tinting it too unless it is
+// also active or done: these are rules of their own, which a caller leaves
+// as they are. Section bands alternate a faint fill so rows read across.
 // ============================================================================
 
 /** The color of critical tasks: red, which reads as critical in any theme. */
@@ -50,7 +53,6 @@ export function renderGanttSvg(
   .gantt-excluded { fill: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
   .gantt-grid { stroke: var(--_line); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.5; }
   .gantt-axis { stroke: var(--_line); stroke-width: 1; }
-  .gantt-bar { fill: var(--_node-fill); stroke: var(--_node-stroke); stroke-width: 1; }
   .gantt-bar-active { fill: color-mix(in srgb, ${accent} 30%, var(--bg)); stroke: ${accent}; stroke-width: 1; }
   .gantt-bar-done { fill: ${doneFill}; stroke: ${doneStroke}; stroke-width: 1; }
   .gantt-bar-crit { fill: color-mix(in srgb, ${CRIT_COLOR} 22%, var(--bg)); stroke: ${CRIT_COLOR}; stroke-width: 2; }
@@ -98,9 +100,16 @@ export function renderGanttSvg(
     )
   }
 
-  // Each task's label and bar, grouped with the task's id and section
+  // A plain bar's colors as attributes; the other bars take their class's rule
+  const plainColors = `fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1"`
+  const look = (task: PositionedGanttTask): string => {
+    const name = barClass(task)
+    return name === 'gantt-bar' ? `class="${name}" ${plainColors}` : `class="${name}"`
+  }
+
+  // Each task's label and bar, grouped by section with data-id, the task's own id in data-task
   for (const task of positioned.tasks) {
-    parts.push(`<g class="gantt-task" data-id="${escapeXml(task.id)}" data-section="${task.sectionIndex}">`)
+    parts.push(`<g class="gantt-task" data-id="section-${task.sectionIndex}" data-task="${escapeXml(task.id)}">`)
     const labelClass = task.tags.includes('done') ? 'gantt-task-label-done' : 'gantt-task-label'
     parts.push(
       `<text x="${r(positioned.labelX)}" y="${r(task.y)}" text-anchor="start" ` +
@@ -111,12 +120,12 @@ export function renderGanttSvg(
       const half = task.width
       parts.push(
         `<path d="M${r(task.x)},${r(task.y - half)} L${r(task.x + half)},${r(task.y)} ` +
-        `L${r(task.x)},${r(task.y + half)} L${r(task.x - half)},${r(task.y)} Z" class="${barClass(task)}"/>`
+        `L${r(task.x)},${r(task.y + half)} L${r(task.x - half)},${r(task.y)} Z" ${look(task)}/>`
       )
     } else {
       parts.push(
         `<rect x="${r(task.x)}" y="${r(task.y - task.height / 2)}" width="${r(task.width)}" height="${r(task.height)}" ` +
-        `rx="3" class="${barClass(task)}"/>`
+        `rx="3" ${look(task)}/>`
       )
     }
     parts.push('</g>')

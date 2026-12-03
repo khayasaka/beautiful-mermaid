@@ -6799,7 +6799,6 @@ function renderGanttSvg(positioned, colors, font = "Inter", transparent = false)
   .gantt-excluded { fill: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
   .gantt-grid { stroke: var(--_line); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.5; }
   .gantt-axis { stroke: var(--_line); stroke-width: 1; }
-  .gantt-bar { fill: var(--_node-fill); stroke: var(--_node-stroke); stroke-width: 1; }
   .gantt-bar-active { fill: color-mix(in srgb, ${accent} 30%, var(--bg)); stroke: ${accent}; stroke-width: 1; }
   .gantt-bar-done { fill: ${doneFill}; stroke: ${doneStroke}; stroke-width: 1; }
   .gantt-bar-crit { fill: color-mix(in srgb, ${CRIT_COLOR} 22%, var(--bg)); stroke: ${CRIT_COLOR}; stroke-width: 2; }
@@ -6835,8 +6834,13 @@ function renderGanttSvg(positioned, colors, font = "Inter", transparent = false)
       `<text x="${r(positioned.labelX)}" y="${r(section.y + 13)}" text-anchor="start" font-size="${FONT_SIZES.groupHeader}" font-weight="${FONT_WEIGHTS.groupHeader}" dy="${TEXT_BASELINE_SHIFT}" class="gantt-section-label">${escapeXml(section.name)}</text>`
     );
   }
+  const plainColors = `fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1"`;
+  const look = (task) => {
+    const name = barClass(task);
+    return name === "gantt-bar" ? `class="${name}" ${plainColors}` : `class="${name}"`;
+  };
   for (const task of positioned.tasks) {
-    parts.push(`<g class="gantt-task" data-id="${escapeXml(task.id)}" data-section="${task.sectionIndex}">`);
+    parts.push(`<g class="gantt-task" data-id="section-${task.sectionIndex}" data-task="${escapeXml(task.id)}">`);
     const labelClass = task.tags.includes("done") ? "gantt-task-label-done" : "gantt-task-label";
     parts.push(
       `<text x="${r(positioned.labelX)}" y="${r(task.y)}" text-anchor="start" font-size="${FONT_SIZES.nodeLabel}" font-weight="${FONT_WEIGHTS.nodeLabel}" dy="${TEXT_BASELINE_SHIFT}" class="${labelClass}">${escapeXml(task.name)}</text>`
@@ -6844,11 +6848,11 @@ function renderGanttSvg(positioned, colors, font = "Inter", transparent = false)
     if (task.isMilestone) {
       const half = task.width;
       parts.push(
-        `<path d="M${r(task.x)},${r(task.y - half)} L${r(task.x + half)},${r(task.y)} L${r(task.x)},${r(task.y + half)} L${r(task.x - half)},${r(task.y)} Z" class="${barClass(task)}"/>`
+        `<path d="M${r(task.x)},${r(task.y - half)} L${r(task.x + half)},${r(task.y)} L${r(task.x)},${r(task.y + half)} L${r(task.x - half)},${r(task.y)} Z" ${look(task)}/>`
       );
     } else {
       parts.push(
-        `<rect x="${r(task.x)}" y="${r(task.y - task.height / 2)}" width="${r(task.width)}" height="${r(task.height)}" rx="3" class="${barClass(task)}"/>`
+        `<rect x="${r(task.x)}" y="${r(task.y - task.height / 2)}" width="${r(task.width)}" height="${r(task.height)}" rx="3" ${look(task)}/>`
       );
     }
     parts.push("</g>");
