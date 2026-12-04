@@ -2,7 +2,7 @@ import { describe, it, expect } from 'bun:test'
 import { renderMermaid } from '../index.ts'
 import { parseKanbanDiagram } from '../kanban/parser.ts'
 import { KANBAN, layoutKanbanDiagram, plainText, wrapText } from '../kanban/layout.ts'
-import { measureTextWidth } from '../text-metrics.ts'
+import { measureTextWidth, withTextMeasurer } from '../text-metrics.ts'
 
 const BOARD = `kanban
   todo[Todo]
@@ -95,6 +95,22 @@ describe('kanban – layout', () => {
     const broken = wrapText('Supercalifragilisticexpialidocious', 60, 13, 400)
     expect(broken.length).toBeGreaterThan(1)
     expect(broken.join('')).toBe('Supercalifragilisticexpialidocious')
+  })
+
+  it('keeps on one line a CJK text whose width fits, its letters\' padding not added up', () => {
+    // Measured letter by letter with measureTextWidth's padding on each, the line came out
+    // wider than the whole text and broke early, leaving the last letter alone
+    const text = 'Mozkey を 1.2.0 に上げる'
+    expect(wrapText(text, measureTextWidth(text, 13, 400), 13, 400)).toEqual([text])
+  })
+
+  it('wraps by advances where widths are measured to the last drawn pixel', () => {
+    // As mermaid-tint measures: each letter 13px apart, its glyph 1px short of the next
+    const inkWidth = (text: string) => 13 * [...text].length - 1
+    const lines = withTextMeasurer(inkWidth, () => wrapText('あ'.repeat(13), 164, 13, 400))
+    // Twelve letters take 156px of the 164px; summed by drawn widths they ran past it
+    // (12 × 12px plus padding) or fell short of it, by letters
+    expect(lines).toEqual(['あ'.repeat(12), 'あ'])
   })
 
   it('drops markdown markers and breaks lines at <br>', () => {

@@ -75,9 +75,21 @@ function fit(text: string, width: number, fontSize: number, fontWeight: number):
   return ''
 }
 
-/** Wraps a text to lines no wider than `width` in the font size and weight given (see wrap.ts). */
+/**
+ * Wraps a text to lines no wider than `width` in the font size and weight given (see wrap.ts).
+ *
+ * wrapLines adds up the widths of a line's words and letters, so each is given by its advance, the
+ * room it takes before the next one: the width of the piece twice over less its width once. A width
+ * from measureTextWidth carries padding, and one measured (`measureText` in mermaid-tint) runs to the
+ * last drawn pixel, short of the space after the glyph; both counted for every letter of a Japanese
+ * line, measured letter by letter, so lines broke early or ran past the card. The difference cancels
+ * the padding and keeps the space, and for an estimate it is the estimate without the padding.
+ * A space draws nothing, so its advance is taken between two letters.
+ */
 export function wrapText(text: string, width: number, fontSize: number, fontWeight: number): string[] {
-  return wrapLines(text, width, s => measureTextWidth(s, fontSize, fontWeight))
+  const measure = (s: string) => measureTextWidth(s, fontSize, fontWeight)
+  const advance = (s: string) => (/^\s+$/.test(s) ? measure(`x${s}x`) - measure('xx') : measure(s + s) - measure(s))
+  return wrapLines(text, width, advance)
 }
 
 function layoutCard(card: KanbanCard, x: number, y: number, width: number): PositionedKanbanCard {
