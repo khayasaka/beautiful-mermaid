@@ -9,6 +9,7 @@ import { colorizeText } from './ansi.ts'
 // Horizontal bar breakdown, one row per slice:
 //   Product A  ████████████████████ 45%
 //   Product B  ██████████████      30%
+// With showData, each slice's value comes before its percentage.
 //
 // Bars use the theme accent palette (series colors).
 // ============================================================================
@@ -29,6 +30,10 @@ export function renderPieAscii(
 
   const barChar = config.useAscii ? '#' : '█'
   const maxLabel = Math.max(...chart.slices.map(s => s.label.length))
+  // showData: each slice's value too, right-aligned before its percentage
+  // (integers as they are, decimals to 2 places, as the SVG legend writes them)
+  const fmtValue = (v: number): string => (Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100))
+  const maxValue = Math.max(...chart.slices.map(s => fmtValue(s.value).length))
 
   const rows: string[] = []
   if (chart.title) rows.push(chart.title, '')
@@ -42,7 +47,8 @@ export function renderPieAscii(
     const hex = i === 0 ? accent : getSeriesColor(i, accent, bg)
     const coloredBar = colorMode === 'none' ? bar : colorizeText(bar, hex, colorMode)
     const label = slice.label.padEnd(maxLabel)
-    rows.push(`${label}  ${coloredBar}  ${pct}%`)
+    const value = chart.showData ? `${fmtValue(slice.value).padStart(maxValue)}  ` : ''
+    rows.push(`${label}  ${coloredBar}  ${value}${pct}%`)
   })
 
   return rows.join('\n')

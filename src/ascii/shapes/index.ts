@@ -9,7 +9,7 @@ import type { ShapeRenderer, ShapeDimensions, ShapeRenderOptions, ShapeRegistry 
 import { rectangleRenderer } from './rectangle.ts'
 import { diamondRenderer } from './diamond.ts'
 import { circleRenderer } from './circle.ts'
-import { stateStartRenderer, stateEndRenderer } from './state.ts'
+import { stateStartRenderer, stateEndRenderer, stateForkRenderer } from './state.ts'
 import { roundedRenderer } from './rounded.ts'
 import { stadiumRenderer } from './stadium.ts'
 import { hexagonRenderer } from './hexagon.ts'
@@ -51,6 +51,9 @@ export const shapeRegistry: ShapeRegistry = new Map<AsciiNodeShape, ShapeRendere
   // State diagram pseudo-states
   ['state-start', stateStartRenderer],
   ['state-end', stateEndRenderer],
+  ['state-fork', stateForkRenderer],
+  // A choice is sized as a diamond without a label
+  ['state-choice', diamondRenderer],
 ])
 
 /**

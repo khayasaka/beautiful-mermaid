@@ -33,6 +33,8 @@ export interface ShapeRenderOptions {
   useAscii: boolean
   /** Padding inside the shape */
   padding: number
+  /** The graph's direction, for shapes whose form follows it (a fork bar lies across the edges) */
+  direction?: 'LR' | 'TD'
 }
 
 /**

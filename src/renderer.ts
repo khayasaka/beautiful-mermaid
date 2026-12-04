@@ -1,4 +1,4 @@
-import type { PositionedGraph, PositionedNode, PositionedEdge, PositionedGroup, Point } from './types.ts'
+import type { PositionedGraph, PositionedNode, PositionedEdge, PositionedGroup, Point, EdgeEnd } from './types.ts'
 import type { DiagramColors } from './theme.ts'
 import { svgOpenTag, buildStyleBlock } from './theme.ts'
 import { FONT_SIZES, FONT_WEIGHTS, STROKE_WIDTHS, ARROW_HEAD, estimateTextWidth, TEXT_BASELINE_SHIFT } from './styles.ts'
@@ -54,6 +54,17 @@ export function renderSvg(
   }
   for (const color of customStrokeColors) {
     parts.push(arrowMarkerDefsForColor(color))
+  }
+  // Circle and cross markers only where a link has one, so other diagrams' SVG stays as it was
+  const hasEndShape = (edge: PositionedEdge): boolean =>
+    [edge.startKind, edge.endKind].some(kind => kind === 'circle' || kind === 'cross')
+  if (graph.edges.some(edge => hasEndShape(edge) && !edge.inlineStyle?.stroke)) {
+    parts.push(endMarkerDefs('var(--_arrow)', ''))
+  }
+  for (const color of customStrokeColors) {
+    if (graph.edges.some(edge => hasEndShape(edge) && edge.inlineStyle?.stroke === color)) {
+      parts.push(endMarkerDefs(escapeAttr(color), `-${markerSuffix(color)}`))
+    }
   }
   parts.push('</defs>')
 
@@ -135,6 +146,37 @@ function arrowMarkerDefsForColor(color: string): string {
   )
 }
 
+/**
+ * Circle and cross markers for flowchart links such as --o and --x (Mermaid's arrow_circle
+ * and arrow_cross), in the arrow color or, with a suffix, in a linkStyle stroke color.
+ * Both shapes look the same turned any way, so they use orient="auto" at either end; each
+ * lies along the edge, touching the node at the end (refX at its far side) or leaving the
+ * node at the start (refX at its near side).
+ */
+function endMarkerDefs(fill: string, suffix: string): string {
+  const s = ARROW_HEAD.height + 1
+  const r = s / 2
+  const circle = `<circle cx="${r}" cy="${r}" r="${r - 0.5}" fill="${fill}" stroke="${fill}" stroke-width="0.75" />`
+  const cross = `<path d="M1 1 L${s - 1} ${s - 1} M1 ${s - 1} L${s - 1} 1" fill="none" stroke="${fill}" stroke-width="1.5" stroke-linecap="round" />`
+  const marker = (id: string, refX: number, body: string): string =>
+    `\n  <marker id="${id}${suffix}" markerWidth="${s}" markerHeight="${s}" refX="${refX}" refY="${r}" orient="auto">` +
+    `\n    ${body}` +
+    `\n  </marker>`
+  return (
+    marker('circle-end', s, circle) +
+    marker('circle-start', 0, circle) +
+    marker('cross-end', s, cross) +
+    marker('cross-start', 0, cross)
+  )
+}
+
+/** The marker id for an edge end: arrow heads keep their ids, circles and crosses have their own */
+function markerId(kind: EdgeEnd | undefined, end: 'start' | 'end'): string {
+  if (kind === 'circle') return `circle-${end}`
+  if (kind === 'cross') return `cross-${end}`
+  return end === 'end' ? 'arrowhead' : 'arrowhead-start'
+}
+
 /** Sanitize a color value into a collision-free SVG ID suffix.
  *  Non-alphanumeric chars are hex-encoded so distinct inputs never collapse
  *  (e.g. "var(--line-1)" → "var28--line2d129", "var(--line1)" → "var28--line129"). */
@@ -207,8 +249,8 @@ function renderEdge(edge: PositionedEdge): string {
   // Use color-specific markers when edge has a custom stroke from linkStyle
   const suffix = edge.inlineStyle?.stroke ? `-${markerSuffix(edge.inlineStyle.stroke)}` : ''
   let markers = ''
-  if (edge.hasArrowEnd) markers += ` marker-end="url(#arrowhead${suffix})"`
-  if (edge.hasArrowStart) markers += ` marker-start="url(#arrowhead-start${suffix})"`
+  if (edge.hasArrowEnd) markers += ` marker-end="url(#${markerId(edge.endKind, 'end')}${suffix})"`
+  if (edge.hasArrowStart) markers += ` marker-start="url(#${markerId(edge.startKind, 'start')}${suffix})"`
 
   // Semantic data attributes for edge identification and inspection:
   // - class="edge": CSS targeting and type identification
@@ -372,6 +414,12 @@ function renderNodeShape(node: PositionedNode): string {
       return renderStateStart(x, y, width, height)
     case 'state-end':
       return renderStateEnd(x, y, width, height)
+    case 'state-fork':
+      return renderStateFork(x, y, width, height)
+    case 'state-choice':
+      return renderDiamond(x, y, width, height, fill, stroke, sw)
+    case 'note':
+      return renderNote(x, y, width, height, fill, stroke, sw)
     case 'rectangle':
     default:
       return renderRect(x, y, width, height, fill, stroke, sw)
@@ -384,6 +432,23 @@ function renderRect(x: number, y: number, w: number, h: number, fill: string, st
   return (
     `<rect x="${x}" y="${y}" width="${w}" height="${h}" ` +
     `rx="0" ry="0" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" />`
+  )
+}
+
+/** A note: a box with its top right corner folded down, so it does not read as a state */
+function renderNote(x: number, y: number, w: number, h: number, fill: string, stroke: string, sw: string): string {
+  const fold = 10
+  const outline = [
+    `${x},${y}`,
+    `${x + w - fold},${y}`,
+    `${x + w},${y + fold}`,
+    `${x + w},${y + h}`,
+    `${x},${y + h}`,
+  ].join(' ')
+  const flap = [`${x + w - fold},${y}`, `${x + w - fold},${y + fold}`, `${x + w},${y + fold}`].join(' ')
+  return (
+    `<polygon points="${outline}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" />` +
+    `\n<polyline points="${flap}" fill="none" stroke="${stroke}" stroke-width="${sw}" />`
   )
 }
 
@@ -548,6 +613,11 @@ function renderStateStart(x: number, y: number, w: number, h: number): string {
   return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="var(--_text)" stroke="none" />`
 }
 
+/** State fork and join: a bar filled with the primary text color, as the start pseudostate is */
+function renderStateFork(x: number, y: number, w: number, h: number): string {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" ry="2" fill="var(--_text)" stroke="none" />`
+}
+
 /** State end: bullseye — outer ring + inner filled circle using primary text color */
 function renderStateEnd(x: number, y: number, w: number, h: number): string {
   const cx = x + w / 2
@@ -567,7 +637,7 @@ function renderStateEnd(x: number, y: number, w: number, h: number): string {
 
 function renderNodeLabel(node: PositionedNode, font: string): string {
   // State pseudostates have no label
-  if (node.shape === 'state-start' || node.shape === 'state-end') {
+  if (node.shape === 'state-start' || node.shape === 'state-end' || node.shape === 'state-fork' || node.shape === 'state-choice') {
     if (!node.label) return ''
   }
 

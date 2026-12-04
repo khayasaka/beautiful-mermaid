@@ -1,4 +1,4 @@
-import type { MermaidGraph, MermaidNode, MermaidEdge, MermaidSubgraph, Direction, NodeShape, EdgeStyle } from './types.ts'
+import type { MermaidGraph, MermaidNode, MermaidEdge, MermaidSubgraph, Direction, NodeShape, EdgeStyle, EdgeEnd } from './types.ts'
 import { normalizeBrTags } from './multiline-utils.ts'
 
 // ============================================================================
@@ -177,6 +177,8 @@ function parseFlowchart(lines: string[]): MermaidGraph {
 //   state CompositeState {
 //     inner1 --> inner2
 //   }
+//   state f <<fork>>      (also <<join>>, <<choice>>, [[fork]] and the like)
+//   note right of s1 : text   (also left of, and note … end note over several lines)
 // ============================================================================
 
 function parseStateDiagram(lines: string[]): MermaidGraph {
@@ -198,9 +200,49 @@ function parseStateDiagram(lines: string[]): MermaidGraph {
   // Counter for unique [*] pseudostate IDs
   let startCount = 0
   let endCount = 0
+  // Fork, join and choice pseudostates declared but not yet used by a transition,
+  // with the composite state they were declared in
+  const pendingPseudostates = new Map<string, { shape: 'state-fork' | 'state-choice'; composite?: MermaidSubgraph }>()
+  // Adds a state used by a transition: as its declared pseudostate, or as a plain state
+  const ensureUsedState = (id: string): void => {
+    const pending = pendingPseudostates.get(id)
+    if (pending === undefined) {
+      ensureStateNode(graph, compositeStack, id)
+      return
+    }
+    pendingPseudostates.delete(id)
+    graph.nodes.set(id, { id, label: '', shape: pending.shape })
+    pending.composite?.nodeIds.push(id)
+  }
+  // Notes are joined to their states by dotted edges without arrows, as Mermaid joins them
+  // (dataFetcher.ts: `left of` from the note, `right of` to it). The edges are added after
+  // the transitions, so linkStyle's numbers still count only the transitions
+  const noteEdges: MermaidEdge[] = []
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!
+
+    // --- note: `note right of X : text`, or `note left of X` … `end note` ---
+    // Read first, so the lines of a note are never read as statements
+    const noteMatch = line.match(/^note\s+(left|right)\s+of\s+([^:\s-]+)\s*(?::\s*(.*))?$/i)
+    if (noteMatch) {
+      const position = noteMatch[1]!.toLowerCase()
+      const stateId = noteMatch[2]!
+      let text = noteMatch[3]?.trim()
+      if (text === undefined) {
+        const body: string[] = []
+        while (++i < lines.length && !/^end\s+note$/i.test(lines[i]!)) body.push(lines[i]!)
+        // Mermaid fails on a note left open: so does this, and the diagram is left as code
+        if (i >= lines.length) throw new Error(`Note on "${stateId}" without "end note"`)
+        text = body.join('\n')
+      }
+      if (!compositeStateIds.has(stateId)) ensureUsedState(stateId)
+      const noteId = `${stateId}----note-${noteEdges.length}`
+      registerStateNode(graph, compositeStack, { id: noteId, label: normalizeBrTags(text), shape: 'note' })
+      const [source, target] = position === 'left' ? [noteId, stateId] : [stateId, noteId]
+      noteEdges.push({ source, target, style: 'dotted', hasArrowStart: false, hasArrowEnd: false })
+      continue
+    }
 
     // --- direction override ---
     const dirMatch = line.match(/^direction\s+(TD|TB|LR|BT|RL)\s*$/i)
@@ -259,6 +301,26 @@ function parseStateDiagram(lines: string[]): MermaidGraph {
       continue
     }
 
+    // --- pseudostates: `state f <<fork>>`, `<<join>>`, `<<choice>>`, or `[[fork]]` and the like ---
+    // As in Mermaid's lexer, the id is the text before the marker and the case is ignored.
+    // A state named before (by a transition) takes the pseudostate's shape; it has no label
+    // The node is added where a transition first uses it, not here: the box drawing takes the
+    // first node as where the diagram starts, and declarations usually come before `[*] --> …`
+    const pseudoMatch = line.match(/^state\s+(.+?)\s*(?:<<(fork|join|choice)>>|\[\[(fork|join|choice)\]\])$/i)
+    if (pseudoMatch) {
+      const id = pseudoMatch[1]!
+      const kind = (pseudoMatch[2] ?? pseudoMatch[3])!.toLowerCase()
+      const shape = kind === 'choice' ? 'state-choice' : 'state-fork'
+      const existing = graph.nodes.get(id)
+      if (existing) {
+        existing.shape = shape
+        existing.label = ''
+      } else {
+        pendingPseudostates.set(id, { shape, composite: compositeStack[compositeStack.length - 1] })
+      }
+      continue
+    }
+
     // --- state alias: `state "Description" as s1` (without brace) ---
     const stateAliasMatch = line.match(/^state\s+"([^"]+)"\s+as\s+([\w\p{L}]+)\s*$/u)
     if (stateAliasMatch) {
@@ -283,7 +345,7 @@ function parseStateDiagram(lines: string[]): MermaidGraph {
         registerStateNode(graph, compositeStack, { id: sourceId, label: '', shape: 'state-start' })
       } else if (!compositeStateIds.has(sourceId)) {
         // Only create a node if this isn't a composite state
-        ensureStateNode(graph, compositeStack, sourceId)
+        ensureUsedState(sourceId)
       }
 
       if (targetId === '[*]') {
@@ -292,7 +354,7 @@ function parseStateDiagram(lines: string[]): MermaidGraph {
         registerStateNode(graph, compositeStack, { id: targetId, label: '', shape: 'state-end' })
       } else if (!compositeStateIds.has(targetId)) {
         // Only create a node if this isn't a composite state
-        ensureStateNode(graph, compositeStack, targetId)
+        ensureUsedState(targetId)
       }
 
       graph.edges.push({
@@ -315,6 +377,10 @@ function parseStateDiagram(lines: string[]): MermaidGraph {
       continue
     }
   }
+
+  // A pseudostate no transition uses is still drawn, as in Mermaid, after the others
+  for (const id of [...pendingPseudostates.keys()]) ensureUsedState(id)
+  graph.edges.push(...noteEdges)
 
   return graph
 }
@@ -386,25 +452,86 @@ function parseStyleProps(propsStr: string): Record<string, string> {
 // ============================================================================
 
 /**
- * Arrow regex — matches all arrow operators with optional labels.
+ * Link regex — matches a link as Mermaid's flowchart lexer (flow.jison) does, with an optional label.
  *
- * Supported operators:
- *   -->  ---       solid arrow / solid line
- *   -.-> -.-       dotted arrow / dotted line
- *   ==>  ===       thick arrow / thick line
- *   <--> <-.-> <==>  bidirectional variants
+ *   [xo<]?--+[-xo>]      solid:  -->  ---  --->  --o  --x  <-->  o--o  x--x
+ *   [xo<]?==+[=xo>]      thick:  ==>  ===  ==o  <==>
+ *   [xo<]?-?.+-[xo>]?    dotted: -.->  -.-  -..->  -.-x  <-.->
+ *   ~~~+                 invisible
  *
+ * More dashes, dots or equals signs only make a link longer in Mermaid's layout.
  * Optional label: -->|label text|
  */
-const ARROW_REGEX = /^(<)?(-->|-.->|==>|---|-\.-|===)(?:\|([^|]*)\|)?/
+const LINK = String.raw`[xo<]?(?:-{2,}[-xo>]|={2,}[=xo>]|-?\.+-[xo>]?)|~{3,}`
+const ARROW_REGEX = new RegExp(String.raw`^(${LINK})(?:\|([^|]*)\|)?`)
 
 /**
- * Text-embedded label regex — matches "-- label -->", "-. label .->", "== label ==>" syntax.
+ * Text-embedded label regex — matches "-- label -->", "-. label .->", "== label ==>" syntax,
+ * and their other ends ("-- label --o", "x-- label --x"), as Mermaid's START_LINK, edge text and LINK.
  * Tried as fallback when ARROW_REGEX doesn't match.
  *
  * Based on PR #36 by @liuxiaopai-ai (https://github.com/lukilabs/beautiful-mermaid/pull/36)
  */
-const TEXT_ARROW_REGEX = /^(<)?(--|-\.|==)\s+(.+?)\s+(-->|---|\.\->|-\.\-|==>|===)/
+const TEXT_ARROW_REGEX = new RegExp(String.raw`^([xo<]?(?:--|==|-\.))\s+(.+?)\s+(${LINK})`)
+
+/**
+ * What remains of a line where a link was expected but none was read, when it looks like
+ * a link Mermaid would read or reject (such as "<-- B" or "--o--"), rather than something
+ * after a node this parser skips (such as "@{ shape: ... }").
+ */
+const LINK_LIKE_REGEX = /^(?:[xo](?=[-=.])|[<\-=.~])/
+
+/** A link's line style and the markers at its ends, as Mermaid's destructLink reads them */
+interface LinkInfo {
+  style: EdgeStyle | 'invisible'
+  start?: EdgeEnd
+  end?: EdgeEnd
+}
+
+/** The marker an end character stands for */
+function endKindOf(ch: string): EdgeEnd | undefined {
+  if (ch === '>' || ch === '<') return 'arrow'
+  if (ch === 'o') return 'circle'
+  if (ch === 'x') return 'cross'
+  return undefined
+}
+
+/** The style of a link's stroke: '=' thick, '.' dotted, '~' invisible, else solid */
+function strokeOf(link: string): EdgeStyle | 'invisible' {
+  if (link.includes('~')) return 'invisible'
+  if (link.includes('.')) return 'dotted'
+  if (link.includes('=')) return 'thick'
+  return 'solid'
+}
+
+/**
+ * Read a link. The last character sets the end's marker ('>' arrow, 'o' circle, 'x' cross,
+ * else none); the first sets the start's only where it is the same kind of marker ("<-->",
+ * "o--o", "x--x"), as in Mermaid, where "o-->" has an arrow at its end alone.
+ */
+function readLink(link: string): LinkInfo {
+  const style = strokeOf(link)
+  if (style === 'invisible') return { style }
+  const end = endKindOf(link[link.length - 1]!)
+  const start = end !== undefined && endKindOf(link[0]!) === end ? end : undefined
+  return { style, start, end }
+}
+
+/**
+ * Read a link with a label written inside it ("-- label -->"). As in Mermaid, the opening
+ * and the closing must be of one style, and a marker at the opening must match the one at the
+ * close; otherwise the diagram is in error.
+ */
+function readTextLink(open: string, close: string): LinkInfo {
+  const style = strokeOf(close)
+  const openStyle = open.includes('.') ? 'dotted' : open.includes('=') ? 'thick' : 'solid'
+  if (style !== openStyle) throw new Error(`Link opened with "${open}" is closed with "${close}"`)
+  const end = endKindOf(close[close.length - 1]!)
+  const startChar = open[0]!
+  const start = endKindOf(startChar)
+  if (start !== undefined && start !== end) throw new Error(`Link opened with "${open}" is closed with "${close}"`)
+  return { style, start, end }
+}
 
 /**
  * Node shape patterns — ordered from most specific delimiters to least.
@@ -463,32 +590,28 @@ function parseEdgeLine(
 
   // Parse arrow + node-group pairs until the line is exhausted
   while (remaining.length > 0) {
-    let hasArrowStart: boolean
-    let style: EdgeStyle
-    let hasArrowEnd: boolean
+    let link: LinkInfo
     let edgeLabel: string | undefined
 
     const arrowMatch = remaining.match(ARROW_REGEX)
     if (arrowMatch) {
-      hasArrowStart = Boolean(arrowMatch[1])
-      const arrowOp = arrowMatch[2]!
-      const rawEdgeLabel = arrowMatch[3]?.trim()
+      const rawEdgeLabel = arrowMatch[2]?.trim()
       edgeLabel = rawEdgeLabel ? normalizeBrTags(rawEdgeLabel) : undefined
       remaining = remaining.slice(arrowMatch[0].length).trim()
-      style = arrowStyleFromOp(arrowOp)
-      hasArrowEnd = arrowOp.endsWith('>')
+      link = readLink(arrowMatch[1]!)
     } else {
       // Fallback: text-embedded label syntax (-- Yes -->, -. Maybe .->, == Sure ==>)
       const textMatch = remaining.match(TEXT_ARROW_REGEX)
-      if (!textMatch) break
-      hasArrowStart = Boolean(textMatch[1])
-      const rawLabel = textMatch[3]!.trim()
+      if (!textMatch) {
+        // A link this parser can't read would drop the node after it unseen, changing
+        // the diagram's meaning, so the diagram is in error instead
+        if (LINK_LIKE_REGEX.test(remaining)) throw new Error(`Unreadable link in "${line.trim()}"`)
+        break
+      }
+      const rawLabel = textMatch[2]!.trim()
       edgeLabel = rawLabel ? normalizeBrTags(rawLabel) : undefined
-      const openOp = textMatch[2]!
-      const closeOp = textMatch[4]!
       remaining = remaining.slice(textMatch[0].length).trim()
-      style = textArrowStyleFromOps(openOp, closeOp)
-      hasArrowEnd = closeOp.endsWith('>')
+      link = readTextLink(textMatch[1]!, textMatch[3]!)
     }
 
     // Parse the next node group
@@ -497,17 +620,23 @@ function parseEdgeLine(
 
     remaining = nextGroup.remaining.trim()
 
-    // Emit Cartesian product of edges: every source × every target
-    for (const sourceId of prevGroupIds) {
-      for (const targetId of nextGroup.ids) {
-        graph.edges.push({
-          source: sourceId,
-          target: targetId,
-          label: edgeLabel,
-          style,
-          hasArrowStart,
-          hasArrowEnd,
-        })
+    // An invisible link (~~~) only places its nodes in Mermaid's layout, so no edge is drawn
+    const style = link.style
+    if (style !== 'invisible') {
+      // Emit Cartesian product of edges: every source × every target
+      for (const sourceId of prevGroupIds) {
+        for (const targetId of nextGroup.ids) {
+          graph.edges.push({
+            source: sourceId,
+            target: targetId,
+            label: edgeLabel,
+            style,
+            hasArrowStart: link.start !== undefined,
+            hasArrowEnd: link.end !== undefined,
+            ...(link.start !== undefined && link.start !== 'arrow' ? { startKind: link.start } : {}),
+            ...(link.end !== undefined && link.end !== 'arrow' ? { endKind: link.end } : {}),
+          })
+        }
       }
     }
 
@@ -627,19 +756,3 @@ function trackInSubgraph(subgraphStack: MermaidSubgraph[], nodeId: string): void
   }
 }
 
-/** Map arrow operator string to edge style (ignoring direction) */
-function arrowStyleFromOp(op: string): EdgeStyle {
-  if (op === '-.->') return 'dotted'
-  if (op === '-.-') return 'dotted'
-  if (op === '==>') return 'thick'
-  if (op === '===') return 'thick'
-  // '-->'' and '---' are both solid
-  return 'solid'
-}
-
-/** Map text-embedded arrow open/close operators to edge style */
-function textArrowStyleFromOps(openOp: string, closeOp: string): EdgeStyle {
-  if (openOp === '-.' || closeOp === '.->' || closeOp === '-.-') return 'dotted'
-  if (openOp === '==' || closeOp === '==>' || closeOp === '===') return 'thick'
-  return 'solid'
-}

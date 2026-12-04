@@ -133,13 +133,27 @@ export function analyzeEdgeBundles(graph: AsciiGraph): EdgeBundle[] {
 function canBundle(edges: AsciiEdge[], graph: AsciiGraph): boolean {
   if (edges.length < 2) return false
 
+  // Bundles join above a target or split below a source, so only edges that run
+  // down are bundled. An edge back up (B --> A with A above) would be routed to a
+  // junction above the top row, which no path reaches.
+  for (const edge of edges) {
+    if (edge.from.gridCoord!.y >= edge.to.gridCoord!.y) return false
+  }
+
   const firstStyle = edges[0]!.style
   const firstFromSg = getNodeSubgraph(graph, edges[0]!.from)
   const firstToSg = getNodeSubgraph(graph, edges[0]!.to)
 
+  const first = edges[0]!
   for (const edge of edges) {
     // Different styles can't be bundled (would look confusing)
     if (edge.style !== firstStyle) return false
+
+    // Bundled edges share one end marker and draw none at their starts, so only edges
+    // with the same end (arrow, circle, cross or none) and no start marker are bundled;
+    // otherwise a line without an arrow would get one, or a circle would become an arrow
+    if (edge.hasArrowStart) return false
+    if (edge.hasArrowEnd !== first.hasArrowEnd || edge.endKind !== first.endKind) return false
 
     // Edges with labels can't be bundled (labels would overlap at junction)
     if (edge.text.length > 0) return false

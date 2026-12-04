@@ -42,6 +42,18 @@ export function renderSequenceSvg(
   parts.push(arrowMarkerDefs())
   parts.push('</defs>')
 
+  // 0. Box frames (`box Label … end`), behind everything, with their labels at the top
+  for (const box of diagram.boxes ?? []) {
+    parts.push(
+      `<g class="box" data-label="${escapeXmlUtil(box.label)}">` +
+      `\n  <rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="0" ry="0" ` +
+      `fill="var(--_group-fill)" stroke="var(--_node-stroke)" stroke-width="${STROKE_WIDTHS.outerBox}" />` +
+      '\n  ' + renderMultilineText(box.label, box.x + box.width / 2, box.y + 13, FONT_SIZES.groupHeader,
+        `text-anchor="middle" font-size="${FONT_SIZES.groupHeader}" font-weight="${FONT_WEIGHTS.groupHeader}" fill="var(--_text-sec)"`) +
+      '\n</g>'
+    )
+  }
+
   // 1. Block backgrounds (loop/alt/opt rectangles)
   for (const block of diagram.blocks) {
     parts.push(renderBlock(block))
@@ -55,6 +67,10 @@ export function renderSequenceSvg(
   // 3. Activation boxes
   for (const activation of diagram.activations) {
     parts.push(renderActivation(activation))
+  }
+  // Crosses ending destroyed actors' lifelines, over any activation running into them
+  for (const lifeline of diagram.lifelines) {
+    if (lifeline.destroyed) parts.push(renderDestroyMark(lifeline))
   }
 
   // 4. Messages (horizontal arrows with labels)
@@ -90,8 +106,22 @@ function arrowMarkerDefs(): string {
     // Open arrow head (just lines, no fill)
     `\n  <marker id="seq-arrow-open" markerWidth="${w}" markerHeight="${h}" refX="${w}" refY="${h / 2}" orient="auto-start-reverse">` +
     `\n    <polyline points="0 0, ${w} ${h / 2}, 0 ${h}" fill="none" stroke="var(--_arrow)" stroke-width="1" />` +
+    `\n  </marker>` +
+    // Cross (-x, --x) — centered on the line's end
+    `\n  <marker id="seq-cross" markerWidth="${h}" markerHeight="${h}" refX="${h / 2}" refY="${h / 2}" orient="auto">` +
+    `\n    <path d="M 0 0 L ${h} ${h} M ${h} 0 L 0 ${h}" stroke="var(--_arrow)" stroke-width="1.5" />` +
     `\n  </marker>`
   )
+}
+
+/** The marker drawn for a message's head, or null for none (-> and -->) */
+function headMarkerId(head: PositionedMessage['arrowHead']): string | null {
+  switch (head) {
+    case 'filled': return 'seq-arrow'
+    case 'open': return 'seq-arrow-open'
+    case 'cross': return 'seq-cross'
+    default: return null
+  }
 }
 
 // ============================================================================
@@ -167,6 +197,23 @@ function renderLifeline(lifeline: Lifeline): string {
 }
 
 /**
+ * Render the cross that ends a destroyed actor's lifeline (`destroy X`), as UML marks one.
+ * Darker than the lifeline, and not in the arrow colour, so it is not read as a message's `-x` head.
+ */
+function renderDestroyMark(lifeline: Lifeline): string {
+  const { x, bottomY: y } = lifeline
+  return (
+    `<path class="destroy" data-actor="${escapeAttr(lifeline.actorId)}" ` +
+    `d="M${x - DESTROY_MARK},${y - DESTROY_MARK} L${x + DESTROY_MARK},${y + DESTROY_MARK} ` +
+    `M${x + DESTROY_MARK},${y - DESTROY_MARK} L${x - DESTROY_MARK},${y + DESTROY_MARK}" ` +
+    `stroke="var(--_text-sec)" stroke-width="1.5" fill="none" />`
+  )
+}
+
+/** Half the width of a destroyed actor's cross */
+const DESTROY_MARK = 7
+
+/**
  * Render an activation box (narrow filled rectangle on lifeline).
  * Includes data-actor to link to its actor.
  */
@@ -185,7 +232,10 @@ function renderActivation(activation: Activation): string {
 function renderMessage(msg: PositionedMessage): string {
   const parts: string[] = []
   const dashArray = msg.lineStyle === 'dashed' ? ' stroke-dasharray="6 4"' : ''
-  const markerId = msg.arrowHead === 'filled' ? 'seq-arrow' : 'seq-arrow-open'
+  const markerId = headMarkerId(msg.arrowHead)
+  // The head where the message arrives, and for <<->> the same where it leaves
+  const markerAttrs = (markerId ? ` marker-end="url(#${markerId})"` : '') +
+    (markerId && msg.bidirectional ? ` marker-start="url(#${markerId})"` : '')
 
   // Semantic wrapper with message metadata
   parts.push(
@@ -202,7 +252,7 @@ function renderMessage(msg: PositionedMessage): string {
     const labelPadding = 8 // Space between loop and label
     parts.push(
       `  <polyline points="${msg.x1},${msg.y} ${msg.x1 + loopW},${msg.y} ${msg.x1 + loopW},${msg.y + loopH} ${msg.x2},${msg.y + loopH}" ` +
-      `fill="none" stroke="var(--_line)" stroke-width="${STROKE_WIDTHS.connector}"${dashArray} marker-end="url(#${markerId})" />`
+      `fill="none" stroke="var(--_line)" stroke-width="${STROKE_WIDTHS.connector}"${dashArray}${markerAttrs} />`
     )
     // Label to the right of the loop (supports multi-line)
     parts.push(
@@ -213,13 +263,27 @@ function renderMessage(msg: PositionedMessage): string {
     // Normal message: horizontal arrow
     parts.push(
       `  <line x1="${msg.x1}" y1="${msg.y}" x2="${msg.x2}" y2="${msg.y}" ` +
-      `stroke="var(--_line)" stroke-width="${STROKE_WIDTHS.connector}"${dashArray} marker-end="url(#${markerId})" />`
+      `stroke="var(--_line)" stroke-width="${STROKE_WIDTHS.connector}"${dashArray}${markerAttrs} />`
     )
     // Label above the arrow, centered (supports multi-line)
     const midX = (msg.x1 + msg.x2) / 2
     parts.push(
       '  ' + renderMultilineText(msg.label, midX, msg.y - 10, FONT_SIZES.edgeLabel,
         `font-size="${FONT_SIZES.edgeLabel}" text-anchor="middle" font-weight="${FONT_WEIGHTS.edgeLabel}" fill="var(--_text-muted)"`)
+    )
+  }
+
+  // autonumber: the message's number in a circle where it leaves, as Mermaid draws it
+  if (msg.number !== undefined) {
+    const r = 8
+    // A message with heads at both ends has one where it leaves, which the circle
+    // would hide: the circle moves out beside the sender's lifeline instead
+    const away = msg.x2 >= msg.x1 ? -1 : 1
+    const cx = msg.bidirectional ? msg.x1 + away * (r + 3) : msg.x1
+    parts.push(
+      `  <circle class="sequence-number" cx="${cx}" cy="${msg.y}" r="${r}" fill="var(--_arrow)" />` +
+      `\n  <text x="${cx}" y="${msg.y}" font-size="${FONT_SIZES.edgeLabel - 2}" text-anchor="middle" ` +
+      `dy="${TEXT_BASELINE_SHIFT}" font-weight="600" fill="var(--bg)">${msg.number}</text>`
     )
   }
 

@@ -112,6 +112,21 @@ export const SHAPE_CORNERS: Record<AsciiNodeShape, ShapeCorners> = {
     unicode: { tl: '●', tr: '●', bl: '●', br: '●' },
     ascii: { tl: '*', tr: '*', bl: '*', br: '*' },
   },
+  // Fork and join bars are drawn filled (draw.ts); the corners are part of the bar
+  'state-fork': {
+    unicode: { tl: '━', tr: '━', bl: '━', br: '━' },
+    ascii: { tl: '=', tr: '=', bl: '=', br: '=' },
+  },
+  // A note: a box with its top right corner folded, as in pictures
+  note: {
+    unicode: { tl: '┌', tr: '╲', bl: '└', br: '┘' },
+    ascii: { tl: '+', tr: '\\', bl: '+', br: '+' },
+  },
+  // A choice is a diamond without a label
+  'state-choice': {
+    unicode: { tl: '◇', tr: '◇', bl: '◇', br: '◇' },
+    ascii: { tl: '<', tr: '>', bl: '<', br: '>' },
+  },
   'state-end': {
     unicode: { tl: '◉', tr: '◉', bl: '◉', br: '◉' },
     ascii: { tl: '@', tr: '@', bl: '@', br: '@' },

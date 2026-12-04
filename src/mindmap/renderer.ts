@@ -52,6 +52,35 @@ function shapePath(node: PositionedMindmapNode, attrs: string): string {
       ]
       return `<polygon points="${pts.join(' ')}" class="mindmap-shape"${attrs}/>`
     }
+    case 'bang': {
+      // A burst: points alternating between the ellipse round the box and one inside it
+      const spikes = 16
+      const pts: string[] = []
+      for (let i = 0; i < spikes * 2; i++) {
+        const a = (Math.PI * i) / spikes
+        const k = i % 2 === 0 ? 1 : 0.72
+        pts.push(`${r(cx + rx * k * Math.cos(a))},${r(cy + ry * k * Math.sin(a))}`)
+      }
+      return `<polygon points="${pts.join(' ')}" class="mindmap-shape"${attrs}/>`
+    }
+    case 'cloud': {
+      // A cloud: the box's outline drawn as round puffs, bulging outward
+      const n = Math.max(3, Math.round(width / 28))
+      const pw = width / n
+      const ph = height / 2
+      const puff = (x0: number, y0: number, x1: number, y1: number, rr: number): string =>
+        `L${r(x0)},${r(y0)} A${r(rr)},${r(rr)} 0 0 1 ${r(x1)},${r(y1)}`
+      const top = y - ry
+      const bottom = y + ry
+      const segs: string[] = [`M${r(x)},${r(cy)}`]
+      segs.push(`A${r(ph / 2)},${r(ph / 2)} 0 0 1 ${r(x)},${r(top)}`)
+      for (let i = 0; i < n; i++) segs.push(puff(x + pw * i, top, x + pw * (i + 1), top, pw / 2))
+      segs.push(`A${r(ph / 2)},${r(ph / 2)} 0 0 1 ${r(x + width)},${r(cy)}`)
+      segs.push(`A${r(ph / 2)},${r(ph / 2)} 0 0 1 ${r(x + width)},${r(bottom)}`)
+      for (let i = n; i > 0; i--) segs.push(puff(x + pw * i, bottom, x + pw * (i - 1), bottom, pw / 2))
+      segs.push(`A${r(ph / 2)},${r(ph / 2)} 0 0 1 ${r(x)},${r(cy)} Z`)
+      return `<path d="${segs.join(' ')}" class="mindmap-shape"${attrs}/>`
+    }
     case 'rounded':
       return `<rect x="${r(x)}" y="${r(y - ry)}" width="${r(width)}" height="${r(height)}" rx="10" class="mindmap-shape"${attrs}/>`
     case 'square':

@@ -1,4 +1,4 @@
-import type { ClassDiagram, ClassNode, ClassRelationship, ClassMember, RelationshipType, ClassNamespace } from './types.ts'
+import type { ClassDiagram, ClassNode, ClassRelationship, ClassMember, RelationshipType, ClassNamespace, ClassEndMarker } from './types.ts'
 import { normalizeBrTags } from '../multiline-utils.ts'
 
 // ============================================================================
@@ -145,9 +145,8 @@ export function parseClassDiagram(lines: string[]): ClassDiagram {
     }
 
     // --- Relationship ---
-    // Pattern: [FROM] ["card"] ARROW ["card"] [TO] [: label]
-    // Arrows: <|--, *--, o--, -->, ..|>, ..>
-    // Can also be reversed: --o, --*, --|>
+    // Pattern: [FROM] ["card"] [MARKER]LINE[MARKER] ["card"] [TO] [: label]
+    // Lines: -- (solid), .. (dashed); markers on either end: <| |> * o < > ()
     const rel = parseRelationship(line)
     if (rel) {
       // Ensure both classes exist
@@ -240,51 +239,81 @@ function parseMember(line: string): { member: ClassMember; isMethod: boolean } |
 
 /** Parse a relationship line into a ClassRelationship */
 function parseRelationship(line: string): ClassRelationship | null {
-  // Relationship regex — handles all arrow types with optional cardinality and labels
-  // Pattern: FROM ["card"] ARROW ["card"] TO [: label]
+  // Relationship regex — Mermaid's relation: an optional marker, a line, an optional marker
+  // Pattern: FROM ["card"] [marker]LINE[marker] ["card"] TO [: label]
   const match = line.match(
-    /^(\S+?)\s+(?:"([^"]*?)"\s+)?(<\|--|<\|\.\.|\*--|o--|-->|--\*|--o|--\|>|\.\.>|\.\.\|>|<--|<\.\.?|--)\s+(?:"([^"]*?)"\s+)?(\S+?)(?:\s*:\s*(.+))?$/
+    /^(\S+?)\s+(?:"([^"]*?)"\s+)?(<\||\*|o|<|\(\))?(--|\.\.)(\|>|\*|o|>|\(\))?\s+(?:"([^"]*?)"\s+)?(\S+?)(?:\s*:\s*(.+))?$/
   )
   if (!match) return null
 
   const from = match[1]!
   const rawFromCardinality = match[2]
   const fromCardinality = rawFromCardinality ? normalizeBrTags(rawFromCardinality) : undefined
-  const arrow = match[3]!.trim()
-  const rawToCardinality = match[4]
+  const fromEnd = END_MARKERS[match[3] ?? ''] ?? 'none'
+  const dashed = match[4] === '..'
+  const toEnd = END_MARKERS[match[5] ?? ''] ?? 'none'
+  const rawToCardinality = match[6]
   const toCardinality = rawToCardinality ? normalizeBrTags(rawToCardinality) : undefined
-  const to = match[5]!
-  const rawLabel = match[6]?.trim()
+  const to = match[7]!
+  const rawLabel = match[8]?.trim()
   const label = rawLabel ? normalizeBrTags(rawLabel) : undefined
 
-  const parsed = parseArrow(arrow)
-  if (!parsed) return null
+  const { type, markerAt } = summarizeEnds(fromEnd, toEnd, dashed)
+  return { from, to, type, markerAt, label, fromCardinality, toCardinality, fromEnd, toEnd, dashed }
+}
 
-  return { from, to, type: parsed.type, markerAt: parsed.markerAt, label, fromCardinality, toCardinality }
+/** The marker each written end stands for */
+const END_MARKERS: Record<string, ClassEndMarker> = {
+  '<|': 'triangle', '|>': 'triangle',
+  '*': 'filled-diamond',
+  'o': 'diamond',
+  '<': 'arrow', '>': 'arrow',
+  '()': 'lollipop',
+}
+
+/** Which marker names a relationship's type when its ends differ, the first listed winning */
+const MARKER_RANK: ClassEndMarker[] = ['triangle', 'filled-diamond', 'diamond', 'arrow', 'lollipop', 'none']
+
+/**
+ * The relationship type and marker side that summarize a relation's two ends, as the
+ * single-marker arrows were read before (`<|--` inheritance at 'from', `-->`
+ * association at 'to', `..>` dependency, `..|>` realization…). A relation with no
+ * marker is a 'link'. Renderers draw both ends from fromEnd and toEnd.
+ */
+function summarizeEnds(fromEnd: ClassEndMarker, toEnd: ClassEndMarker, dashed: boolean): { type: RelationshipType; markerAt: 'from' | 'to' } {
+  const markerAt = MARKER_RANK.indexOf(fromEnd) < MARKER_RANK.indexOf(toEnd) ? 'from' : 'to'
+  const marker = markerAt === 'from' ? fromEnd : toEnd
+  switch (marker) {
+    case 'triangle': return { type: dashed ? 'realization' : 'inheritance', markerAt }
+    case 'filled-diamond': return { type: 'composition', markerAt }
+    case 'diamond': return { type: 'aggregation', markerAt }
+    case 'arrow': return { type: dashed ? 'dependency' : 'association', markerAt }
+    default: return { type: 'link', markerAt }
+  }
 }
 
 /**
- * Map arrow syntax to relationship type and marker placement side.
- * Prefix markers (`<|--`, `*--`, `o--`) place the UML shape at the 'from' end.
- * Suffix markers (`..|>`, `-->`, `..>`, `--*`, `--o`) place it at the 'to' end.
+ * The markers at a relationship's two ends and its line style. The parser sets them;
+ * a relationship built without them gets them from its type and marker side.
  */
-function parseArrow(arrow: string): { type: RelationshipType; markerAt: 'from' | 'to' } | null {
-  // Trim whitespace that might be captured by the regex
-  const a = arrow.trim()
-  switch (a) {
-    case '<|--': return { type: 'inheritance',  markerAt: 'from' }
-    case '--|>': return { type: 'inheritance',  markerAt: 'to' }
-    case '<|..': return { type: 'realization',  markerAt: 'from' }
-    case '..|>': return { type: 'realization',  markerAt: 'to' }
-    case '*--':  return { type: 'composition',  markerAt: 'from' }
-    case '--*':  return { type: 'composition',  markerAt: 'to' }
-    case 'o--':  return { type: 'aggregation',  markerAt: 'from' }
-    case '--o':  return { type: 'aggregation',  markerAt: 'to' }
-    case '-->':  return { type: 'association',  markerAt: 'to' }
-    case '<--':  return { type: 'association',  markerAt: 'from' }
-    case '..>':  return { type: 'dependency',   markerAt: 'to' }
-    case '<..':  return { type: 'dependency',   markerAt: 'from' }
-    case '--':   return { type: 'association',  markerAt: 'to' }
-    default:     return null
+export function relationshipEnds(rel: Pick<ClassRelationship, 'type' | 'markerAt' | 'fromEnd' | 'toEnd' | 'dashed'>): {
+  fromEnd: ClassEndMarker
+  toEnd: ClassEndMarker
+  dashed: boolean
+} {
+  if (rel.fromEnd !== undefined || rel.toEnd !== undefined) {
+    return { fromEnd: rel.fromEnd ?? 'none', toEnd: rel.toEnd ?? 'none', dashed: rel.dashed ?? false }
+  }
+  const byType: Record<RelationshipType, ClassEndMarker> = {
+    inheritance: 'triangle', realization: 'triangle',
+    composition: 'filled-diamond', aggregation: 'diamond',
+    association: 'arrow', dependency: 'arrow',
+    link: 'none',
+  }
+  const marker = byType[rel.type]
+  return {
+    fromEnd: rel.markerAt === 'from' ? marker : 'none',
+    toEnd: rel.markerAt === 'to' ? marker : 'none',
+    dashed: rel.dashed ?? (rel.type === 'dependency' || rel.type === 'realization'),
   }
 }

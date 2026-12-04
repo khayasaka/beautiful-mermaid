@@ -32,6 +32,11 @@ export function renderSequenceAscii(text: string, config: AsciiConfig, colorMode
 
   if (diagram.actors.length === 0) return ''
 
+  // With `autonumber`, each message's label starts with its number
+  for (const msg of diagram.messages) {
+    if (msg.number !== undefined) msg.label = `${msg.number}. ${msg.label}`
+  }
+
   const useAscii = config.useAscii
 
   // Box-drawing characters
@@ -63,14 +68,16 @@ export function renderSequenceAscii(text: string, config: AsciiConfig, colorMode
   // For messages spanning multiple actors, distribute the required width across gaps.
   const adjMaxWidth: number[] = new Array(Math.max(diagram.actors.length - 1, 0)).fill(0)
 
-  for (const msg of diagram.messages) {
+  for (let m = 0; m < diagram.messages.length; m++) {
+    const msg = diagram.messages[m]!
     const fi = actorIdx.get(msg.from)!
     const ti = actorIdx.get(msg.to)!
     if (fi === ti) continue // self-messages don't affect spacing
     const lo = Math.min(fi, ti)
     const hi = Math.max(fi, ti)
-    // Required gap per span = (max line width + arrow decorations) / number of gaps
-    const needed = maxLineWidth(msg.label) + 4
+    // Required gap per span = (max line width + arrow decorations) / number of gaps.
+    // A message creating its target stops at the target's box, half a box short of its lifeline
+    const needed = maxLineWidth(msg.label) + 4 + (diagram.actors[ti]!.createdAt === m ? halfBox[ti]! : 0)
     const numGaps = hi - lo
     const perGap = Math.ceil(needed / numGaps)
     for (let g = lo; g < hi; g++) {
@@ -99,6 +106,10 @@ export function renderSequenceAscii(text: string, config: AsciiConfig, colorMode
   const blockEndY = new Map<number, number>()
   const divYMap = new Map<string, number>() // "blockIdx:divIdx" → y
   const notePositions: Array<{ x: number; y: number; width: number; height: number; lines: string[] }> = []
+  // `create`: the top row of each created actor's box (by actor index), drawn at its message
+  const createdBoxTop = new Map<number, number>()
+  // `destroy`: the row of each destroyed actor's cross, where its lifeline ends
+  const destroyRow = new Map<number, number>()
 
   let curY = actorBoxH // start right below header boxes
 
@@ -140,6 +151,20 @@ export function renderSequenceAscii(text: string, config: AsciiConfig, colorMode
       msgLabelY[m] = curY
       msgArrowY[m] = curY + msgLineCount  // arrow goes after all label lines
       curY += msgLineCount + 1  // label lines + arrow row
+      // A message creating its target: the target's box is drawn with its first label line on
+      // the arrow's row, its bottom border on the blank row below; a taller box needs more rows
+      const ti = actorIdx.get(msg.to)!
+      if (diagram.actors[ti]!.createdAt === m) {
+        createdBoxTop.set(ti, msgArrowY[m]! - 1)
+        curY += Math.max(actorBoxHeights[ti]! - 3, 0)
+      }
+    }
+
+    // A message destroying an actor (to or from it) ends the actor's lifeline in a cross on the
+    // blank row right after the message
+    for (const id of [msg.to, msg.from]) {
+      const i = actorIdx.get(id)!
+      if (diagram.actors[i]!.destroyedAt === m && !destroyRow.has(i)) destroyRow.set(i, curY)
     }
 
     // Notes after this message
@@ -253,24 +278,80 @@ export function renderSequenceAscii(text: string, config: AsciiConfig, colorMode
 
   // ---- DRAW: lifelines ----
 
+  // A created actor's lifeline starts under its box; a destroyed actor's ends above its cross
+  const lifelineTop = (i: number): number => {
+    const top = createdBoxTop.get(i)
+    return top === undefined ? actorBoxH : top + actorBoxHeights[i]!
+  }
+  const lifelineBottom = (i: number): number => {
+    const row = destroyRow.get(i)
+    return row === undefined ? footerY : row - 1
+  }
   for (let i = 0; i < diagram.actors.length; i++) {
     const x = llX[i]!
-    for (let y = actorBoxH; y <= footerY; y++) {
+    for (let y = lifelineTop(i); y <= lifelineBottom(i); y++) {
       setC(x, y, V, 'line')
     }
+    const row = destroyRow.get(i)
+    if (row !== undefined) setC(x, row, useAscii ? 'X' : '×', 'arrow')
+  }
+
+  // ---- DRAW: activations, as a heavy stretch of the lifeline ----
+  // A message's `+` activates its target from the message's row, its `-` ends the
+  // sender's innermost activation there, and `activate X` / `deactivate X` lines do
+  // the same at the message before them. Activations not ended run to the footer.
+
+  const activeV = useAscii ? '#' : '┃'
+  const activationStacks = new Map<string, number[]>()
+  const activationRanges: Array<{ actorId: string; top: number; bottom: number }> = []
+  const startActivation = (actorId: string, row: number): void => {
+    if (!activationStacks.has(actorId)) activationStacks.set(actorId, [])
+    activationStacks.get(actorId)!.push(row)
+  }
+  const endActivation = (actorId: string, row: number): void => {
+    const top = activationStacks.get(actorId)?.pop()
+    if (top !== undefined) activationRanges.push({ actorId, top, bottom: row })
+  }
+  const firstRow = msgArrowY[0] ?? actorBoxH
+  for (const event of diagram.activationEvents ?? []) {
+    if (event.afterIndex === -1 && event.activate) startActivation(event.actorId, firstRow)
+  }
+  for (let m = 0; m < diagram.messages.length; m++) {
+    const msg = diagram.messages[m]!
+    const row = msgArrowY[m]!
+    if (msg.activate) startActivation(msg.to, row)
+    if (msg.deactivate) endActivation(msg.from, row)
+    for (const event of diagram.activationEvents ?? []) {
+      if (event.afterIndex !== m) continue
+      if (event.activate) startActivation(event.actorId, row)
+      else endActivation(event.actorId, row)
+    }
+  }
+  for (const [actorId, stack] of activationStacks) {
+    for (const top of stack) activationRanges.push({ actorId, top, bottom: footerY - 1 })
+  }
+  for (const { actorId, top, bottom } of activationRanges) {
+    const i = actorIdx.get(actorId) ?? 0
+    const x = llX[i]!
+    // An activation stays within the lifeline of a created or destroyed actor
+    for (let y = Math.max(top, lifelineTop(i)); y <= Math.min(bottom, lifelineBottom(i)); y++) setC(x, y, activeV, 'line')
   }
 
   // ---- DRAW: actor header + footer boxes (drawn over lifelines) ----
 
+  // A created actor's header box is drawn at the message creating it; a destroyed actor has no
+  // footer box, as its lifeline ends in a cross
   for (let i = 0; i < diagram.actors.length; i++) {
     const actor = diagram.actors[i]!
-    drawActorBox(llX[i]!, 0, actor.label)
-    drawActorBox(llX[i]!, footerY, actor.label)
+    const top = createdBoxTop.get(i) ?? 0
+    const destroyed = destroyRow.has(i)
+    drawActorBox(llX[i]!, top, actor.label)
+    if (!destroyed) drawActorBox(llX[i]!, footerY, actor.label)
 
     // Lifeline junctions on box borders (Unicode only)
     if (!useAscii) {
-      setC(llX[i]!, actorBoxH - 1, JT, 'junction')
-      setC(llX[i]!, footerY, JB, 'junction')
+      setC(llX[i]!, lifelineTop(i) - 1, JT, 'junction')
+      if (!destroyed) setC(llX[i]!, footerY, JB, 'junction')
     }
   }
 
@@ -281,13 +362,30 @@ export function renderSequenceAscii(text: string, config: AsciiConfig, colorMode
     const fi = actorIdx.get(msg.from)!
     const ti = actorIdx.get(msg.to)!
     const fromX = llX[fi]!
-    const toX = llX[ti]!
+    let toX = llX[ti]!
     const isSelf = fi === ti
+    // A message creating its target ends at the near side of the target's box, on its border
+    if (!isSelf && createdBoxTop.has(ti) && diagram.actors[ti]!.createdAt === m) {
+      const left = toX - Math.floor(actorBoxWidths[ti]! / 2)
+      toX = fromX < toX ? left : left + actorBoxWidths[ti]! - 1
+    }
     const isDashed = msg.lineStyle === 'dashed'
-    const isFilled = msg.arrowHead === 'filled'
 
     // Arrow line character (solid vs dashed)
     const lineChar = isDashed ? (useAscii ? '.' : '╌') : H
+    /**
+     * The head pointing right or left: filled ▶ (->>), open ▷ (-), async), a cross
+     * (-x), or for a line without a head (->) the line itself, running up to the lifeline.
+     */
+    const headChar = (right: boolean): string => {
+      switch (msg.arrowHead) {
+        case 'filled': return right ? (useAscii ? '>' : '▶') : (useAscii ? '<' : '◀')
+        case 'open': return right ? (useAscii ? ')' : '▷') : (useAscii ? '(' : '◁')
+        case 'cross': return useAscii ? 'x' : '×'
+        default: return lineChar
+      }
+    }
+    const headRole = (msg.arrowHead === 'none' ? 'line' : 'arrow') as CharRole
 
     if (isSelf) {
       // Self-message: 3-row loop to the right of the lifeline
@@ -297,8 +395,9 @@ export function renderSequenceAscii(text: string, config: AsciiConfig, colorMode
       const y0 = msgArrowY[m]!
       const loopW = Math.max(4, 4)
 
-      // Row 0: start junction + horizontal + top-right corner
-      setC(fromX, y0, JL, 'junction')
+      // Row 0: start junction (or, for <<->>, a head back into the lifeline) + horizontal + top-right corner
+      if (msg.bidirectional && msg.arrowHead !== 'none') setC(fromX, y0, headChar(false), headRole)
+      else setC(fromX, y0, JL, 'junction')
       for (let x = fromX + 1; x < fromX + loopW; x++) setC(x, y0, lineChar, 'line')
       setC(fromX + loopW, y0, useAscii ? '+' : '┐', 'corner')
 
@@ -310,8 +409,7 @@ export function renderSequenceAscii(text: string, config: AsciiConfig, colorMode
       }
 
       // Row 2: arrow-back + horizontal + bottom-right corner
-      const arrowChar = isFilled ? (useAscii ? '<' : '◀') : (useAscii ? '<' : '◁')
-      setC(fromX, y0 + 2, arrowChar, 'arrow')
+      setC(fromX, y0 + 2, msg.arrowHead === 'none' ? JL : headChar(false), msg.arrowHead === 'none' ? 'junction' : headRole)
       for (let x = fromX + 1; x < fromX + loopW; x++) setC(x, y0 + 2, lineChar, 'line')
       setC(fromX + loopW, y0 + 2, useAscii ? '+' : '┘', 'corner')
     } else {
@@ -337,13 +435,14 @@ export function renderSequenceAscii(text: string, config: AsciiConfig, colorMode
       // Draw arrow line
       if (leftToRight) {
         for (let x = fromX + 1; x < toX; x++) setC(x, arrowY, lineChar, 'line')
-        // Arrowhead at destination
-        const ah = isFilled ? (useAscii ? '>' : '▶') : (useAscii ? '>' : '▷')
-        setC(toX, arrowY, ah, 'arrow')
+        // Arrowhead at destination; a line without a head stops short of the lifeline
+        if (msg.arrowHead !== 'none') setC(toX, arrowY, headChar(true), headRole)
+        // <<->> and <<-->>: the same head back at the sender
+        if (msg.bidirectional && msg.arrowHead !== 'none') setC(fromX, arrowY, headChar(false), headRole)
       } else {
         for (let x = toX + 1; x < fromX; x++) setC(x, arrowY, lineChar, 'line')
-        const ah = isFilled ? (useAscii ? '<' : '◀') : (useAscii ? '<' : '◁')
-        setC(toX, arrowY, ah, 'arrow')
+        if (msg.arrowHead !== 'none') setC(toX, arrowY, headChar(false), headRole)
+        if (msg.bidirectional && msg.arrowHead !== 'none') setC(fromX, arrowY, headChar(true), headRole)
       }
     }
   }
@@ -442,7 +541,36 @@ export function renderSequenceAscii(text: string, config: AsciiConfig, colorMode
     setC(np.x + np.width - 1, by, BR, 'border')
   }
 
-  return canvasToString(canvas, { roleCanvas: rc, colorMode, theme })
+  const art = canvasToString(canvas, { roleCanvas: rc, colorMode, theme })
+  if (!diagram.boxes?.length) return art
+  return `${boxHeader()}\n${art}`
+
+  // ---- Boxes: a bracket over each box's participants, with its label in it ----
+  // `┌──── Front ────┐` spans the participants' header boxes; a label wider than them widens
+  // the bracket rather than being cut
+  function boxHeader(): string {
+    const row: string[] = []
+    const put = (x: number, ch: string) => {
+      while (row.length <= x) row.push(' ')
+      if (x >= 0) row[x] = ch
+    }
+    for (const box of diagram.boxes ?? []) {
+      const idx = box.actorIds.map(id => actorIdx.get(id)).filter((i): i is number => i !== undefined)
+      if (idx.length === 0) continue
+      let left = Math.min(...idx.map(i => llX[i]! - Math.floor(actorBoxWidths[i]! / 2)))
+      let right = Math.max(...idx.map(i => llX[i]! - Math.floor(actorBoxWidths[i]! / 2) + actorBoxWidths[i]! - 1))
+      const text = box.label ? ` ${box.label} ` : ''
+      const lack = text.length + 2 - (right - left + 1)
+      if (lack > 0) { left -= Math.ceil(lack / 2); right += Math.floor(lack / 2) }
+      left = Math.max(0, left)
+      put(left, useAscii ? '+' : '┌')
+      for (let x = left + 1; x < right; x++) put(x, useAscii ? '-' : '─')
+      put(right, useAscii ? '+' : '┐')
+      const start = left + Math.floor((right - left + 1 - text.length) / 2)
+      for (let j = 0; j < text.length; j++) put(start + j, text[j]!)
+    }
+    return row.join('').replace(/\s+$/, '')
+  }
 
   // ---- Helper: dashed horizontal character ----
   function isDashedH(): string {

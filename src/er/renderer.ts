@@ -247,10 +247,10 @@ function renderRelationshipLabel(rel: PositionedErRelationship): string {
  * Render crow's foot cardinality markers at both endpoints of a relationship.
  *
  * Crow's foot notation:
- *   'one':       ─║─   (single vertical line)
- *   'zero-one':  ─o║─  (circle + single line)
- *   'many':      ─╢─   (crow's foot + single line)
- *   'zero-many': ─o╣─  (circle + crow's foot)
+ *   'one':       ─║─   (two bars)
+ *   'zero-one':  ─o│─  (circle + one bar)
+ *   'many':      ─│<─  (one bar + crow's foot)
+ *   'zero-many': ─o<─  (circle + crow's foot)
  */
 function renderCardinality(rel: PositionedErRelationship): string {
   if (rel.points.length < 2) return ''
@@ -299,28 +299,25 @@ function renderCrowsFoot(
   const backX = point.x - ux * 16
   const backY = point.y - uy * 16
 
-  // Single line: always present for 'one' and part of others
-  const hasOneLine = cardinality === 'one' || cardinality === 'zero-one'
+  // The marks of Mermaid's crow's foot notation: `||` two bars (exactly one), `|o` a bar and a circle
+  // (zero or one), `}|` a crow's foot and a bar (one or more), `}o` a crow's foot and a circle (zero or more).
+  // Before, zero or one had the two bars of exactly one, and one or more had no bar, so it read as any number
   const hasCrowsFoot = cardinality === 'many' || cardinality === 'zero-many'
   const hasCircle = cardinality === 'zero-one' || cardinality === 'zero-many'
-
-  // Draw single vertical line (perpendicular to edge) at the tip
-  if (hasOneLine) {
-    const halfW = 6
-    parts.push(
-      `<line x1="${tipX + px * halfW}" y1="${tipY + py * halfW}" ` +
-      `x2="${tipX - px * halfW}" y2="${tipY - py * halfW}" ` +
+  const halfW = 6
+  // A bar across the edge, `offset` px back from the endpoint
+  const bar = (offset: number): string => {
+    const x = point.x - ux * offset
+    const y = point.y - uy * offset
+    return `<line x1="${x + px * halfW}" y1="${y + py * halfW}" ` +
+      `x2="${x - px * halfW}" y2="${y - py * halfW}" ` +
       `stroke="var(--_line)" stroke-width="${sw}" />`
-    )
-    // Second line slightly back for "exactly one" emphasis
-    const line2X = tipX - ux * 4
-    const line2Y = tipY - uy * 4
-    parts.push(
-      `<line x1="${line2X + px * halfW}" y1="${line2Y + py * halfW}" ` +
-      `x2="${line2X - px * halfW}" y2="${line2Y - py * halfW}" ` +
-      `stroke="var(--_line)" stroke-width="${sw}" />`
-    )
   }
+
+  if (cardinality === 'one') parts.push(bar(4), bar(8))
+  if (cardinality === 'zero-one') parts.push(bar(4))
+  // Outside the crow's foot, which reaches 16px back
+  if (cardinality === 'many') parts.push(bar(20))
 
   // Crow's foot (three lines fanning out from tip)
   if (hasCrowsFoot) {

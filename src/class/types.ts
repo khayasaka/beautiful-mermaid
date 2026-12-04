@@ -51,6 +51,15 @@ export type RelationshipType =
   | 'association'   // A --> B    (solid line, open arrow)
   | 'dependency'    // A ..> B    (dashed line, open arrow)
   | 'realization'   // A ..|> B   (dashed line, hollow triangle)
+  | 'link'          // A -- B, A .. B (solid or dashed line, no marker)
+
+/**
+ * The marker at one end of a relationship line. Mermaid writes a relation as an
+ * optional marker, a line (`--` solid, `..` dashed) and an optional marker, so each
+ * end has its own: `<|`/`|>` triangle, `*` filled diamond, `o` diamond, `<`/`>`
+ * arrow, `()` lollipop.
+ */
+export type ClassEndMarker = 'none' | 'triangle' | 'filled-diamond' | 'diamond' | 'arrow' | 'lollipop'
 
 export interface ClassRelationship {
   from: string
@@ -69,6 +78,14 @@ export interface ClassRelationship {
   fromCardinality?: string
   /** Cardinality at the "to" end */
   toCardinality?: string
+  /**
+   * The markers at the two ends and the line's style, as written. The parser sets
+   * them; where they are left out (relationships built in code), they follow from
+   * `type` and `markerAt` (see relationshipEnds in parser.ts).
+   */
+  fromEnd?: ClassEndMarker
+  toEnd?: ClassEndMarker
+  dashed?: boolean
 }
 
 export interface ClassNamespace {
@@ -85,6 +102,8 @@ export interface PositionedClassDiagram {
   height: number
   classes: PositionedClassNode[]
   relationships: PositionedClassRelationship[]
+  /** The frames of the namespaces, drawn behind their classes */
+  namespaces?: Array<{ name: string; x: number; y: number; width: number; height: number }>
 }
 
 export interface PositionedClassNode {
@@ -114,6 +133,10 @@ export interface PositionedClassRelationship {
   label?: string
   fromCardinality?: string
   toCardinality?: string
+  /** The markers at the two ends and the line's style — propagated from ClassRelationship */
+  fromEnd?: ClassEndMarker
+  toEnd?: ClassEndMarker
+  dashed?: boolean
   /** Path points from source to target */
   points: Array<{ x: number; y: number }>
   /** Dagre-computed label center position (avoids overlaps between nearby edges) */

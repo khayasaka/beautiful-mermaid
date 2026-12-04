@@ -9,6 +9,8 @@ import type { Mindmap, MindmapNode, MindmapShape } from './types.ts'
 //   (text)       → rounded
 //   [text]       → square
 //   ((text))     → circle
+//   ))text((     → bang
+//   )text(       → cloud
 //   {{text}}     → hexagon
 // Icons (::icon(...)) are kept as plain text (not rendered as icons).
 //
@@ -17,10 +19,13 @@ import type { Mindmap, MindmapNode, MindmapShape } from './types.ts'
 // most one indentation unit below its parent; deeper jumps are rejected.
 // ============================================================================
 
+/** The shapes, tried in order (`((` before `(`, `))` before `)`), each capturing the node's text */
 const SHAPE_RE: Array<[MindmapShape, RegExp]> = [
   ['circle', /\(\((.+)\)\)/],
+  ['bang', /^[^\s()]*\)\)(.+)\(\($/],
   ['hexagon', /\{\{(.+)\}\}/],
   ['square', /\[(.+)\]/],
+  ['cloud', /^[^\s()]*\)(.+)\($/],
   ['rounded', /\((.+)\)/],
 ]
 
@@ -66,13 +71,15 @@ function detectShape(text: string): MindmapShape {
   return 'default'
 }
 
-function stripShape(text: string): string {
+/**
+ * The node's text inside its shape's marker. Only the detected shape's marker is
+ * taken off, once: `((a [b] c))` is a circle reading "a [b] c", where removing every
+ * kind of marker in turn would leave "b".
+ */
+function stripShape(text: string, shape: MindmapShape): string {
   if (text.startsWith('::')) return text
-  return text
-    .replace(/.*\(\((.+)\)\).*/, '$1')
-    .replace(/.*\{\{(.+)\}\}.*/, '$1')
-    .replace(/.*\[(.+)\].*/, '$1')
-    .replace(/.*\((.+)\).*/, '$1')
+  const re = SHAPE_RE.find(([s]) => s === shape)?.[1]
+  return re ? (text.match(re)?.[1] ?? text) : text
 }
 
 function buildTree(entries: Array<{ depth: number; text: string; shape: MindmapShape }>, unit: number): MindmapNode {
@@ -97,5 +104,5 @@ function buildTree(entries: Array<{ depth: number; text: string; shape: MindmapS
 }
 
 function makeNode(entry: { text: string; shape: MindmapShape }): MindmapNode {
-  return { text: stripShape(entry.text), shape: entry.shape, children: [] }
+  return { text: stripShape(entry.text, entry.shape), shape: entry.shape, children: [] }
 }

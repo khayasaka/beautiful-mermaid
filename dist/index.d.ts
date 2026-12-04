@@ -10,14 +10,28 @@ interface MermaidGraph {
     nodeStyles: Map<string, Record<string, string>>;
     /** Maps edge indices (or 'default') to inline styles from `linkStyle` directives */
     linkStyles: Map<number | 'default', Record<string, string>>;
+    /**
+     * Room laid out around nodes, with the node at least `minWidth` wide and `minHeight` high
+     * inside it: where a state diagram's notes go after layout (note-placement.ts)
+     */
+    nodeRoom?: Map<string, NodeRoom>;
 }
 type Direction = 'TD' | 'TB' | 'LR' | 'BT' | 'RL';
+/** Room laid out around a node (MermaidGraph.nodeRoom) */
+interface NodeRoom {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+    minWidth: number;
+    minHeight: number;
+}
 interface MermaidNode {
     id: string;
     label: string;
     shape: NodeShape;
 }
-type NodeShape = 'rectangle' | 'rounded' | 'diamond' | 'stadium' | 'circle' | 'subroutine' | 'doublecircle' | 'hexagon' | 'cylinder' | 'asymmetric' | 'trapezoid' | 'trapezoid-alt' | 'state-start' | 'state-end';
+type NodeShape = 'rectangle' | 'rounded' | 'diamond' | 'stadium' | 'circle' | 'subroutine' | 'doublecircle' | 'hexagon' | 'cylinder' | 'asymmetric' | 'trapezoid' | 'trapezoid-alt' | 'state-start' | 'state-end' | 'state-fork' | 'state-choice' | 'note';
 interface MermaidEdge {
     source: string;
     target: string;
@@ -27,8 +41,14 @@ interface MermaidEdge {
     hasArrowStart: boolean;
     /** Whether to render an arrowhead at the end (target end) of the edge */
     hasArrowEnd: boolean;
+    /** The marker at the start where hasArrowStart is set: an arrow head (the default), a circle (o--o) or a cross (x--x) */
+    startKind?: EdgeEnd;
+    /** The marker at the end where hasArrowEnd is set: an arrow head (the default), a circle (--o) or a cross (--x) */
+    endKind?: EdgeEnd;
 }
 type EdgeStyle = 'solid' | 'dotted' | 'thick';
+/** The shape of the marker at an end of a flowchart edge, as in Mermaid's arrow_point, arrow_circle and arrow_cross */
+type EdgeEnd = 'arrow' | 'circle' | 'cross';
 interface MermaidSubgraph {
     id: string;
     label: string;
@@ -62,6 +82,8 @@ interface PositionedEdge {
     style: EdgeStyle;
     hasArrowStart: boolean;
     hasArrowEnd: boolean;
+    startKind?: EdgeEnd;
+    endKind?: EdgeEnd;
     /** Full path including bends — array of {x, y} points */
     points: Point[];
     /** Layout-computed label center position (avoids label-label collisions) */

@@ -28,7 +28,9 @@ const MM = {
 
 function sizeNode(node: MindmapNode): { width: number; height: number } {
   const metrics = measureMultilineText(node.text, FONT_SIZES.nodeLabel, FONT_WEIGHTS.nodeLabel)
-  const width = Math.max(metrics.width + MM.nodePadX * 2, MM.nodeMinW) + (node.shape === 'circle' ? MM.shapeExtra : 0)
+  // A circle, a bang's spikes and a cloud's puffs take room from the text's corners
+  const roomy = node.shape === 'circle' || node.shape === 'bang' || node.shape === 'cloud'
+  const width = Math.max(metrics.width + MM.nodePadX * 2, MM.nodeMinW) + (roomy ? MM.shapeExtra : 0)
   const height = Math.max(metrics.height + MM.nodePadY * 2, MM.nodeMinH)
   return { width, height }
 }

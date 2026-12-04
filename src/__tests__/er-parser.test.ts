@@ -132,6 +132,14 @@ describe('parseErDiagram – relationships', () => {
     expect(d.relationships[0]!.cardinality2).toBe('zero-many')
   })
 
+  it('parses zero-or-many on the left: }o--o|', () => {
+    const d = parse(`erDiagram
+      EMPLOYEE }o--o| MANAGER : "reports to"`)
+    expect(d.relationships).toHaveLength(1)
+    expect(d.relationships[0]!.cardinality1).toBe('zero-many')
+    expect(d.relationships[0]!.cardinality2).toBe('zero-one')
+  })
+
   it('handles multiple relationships', () => {
     const d = parse(`erDiagram
       CUSTOMER ||--o{ ORDER : places

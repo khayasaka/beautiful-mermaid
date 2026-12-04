@@ -33,7 +33,8 @@ export function clipEdgeToShape(
 
   const result = [...points]
 
-  if (node.shape === 'diamond') {
+  // A choice pseudostate is drawn as a diamond too
+  if (node.shape === 'diamond' || node.shape === 'state-choice') {
     if (isStart) {
       result[0] = clipToDiamond(points[0]!, points[1]!, node)
     } else {

@@ -12,7 +12,7 @@ import type {
 } from './types.ts'
 import { gridKey } from './types.ts'
 import { mkCanvas, setCanvasSizeToGrid, setRoleCanvasSizeToGrid } from './canvas.ts'
-import { determinePath, determineLabelLine } from './edge-routing.ts'
+import { determinePath, determineLabelLine, registerEdgeEnds } from './edge-routing.ts'
 import { analyzeEdgeBundles, processBundles } from './edge-bundling.ts'
 import { drawBox } from './draw.ts'
 import { maxLineWidth, lineCount } from './multiline-utils.ts'
@@ -119,6 +119,7 @@ export function setColumnWidth(graph: AsciiGraph, node: AsciiNode): void {
   const shapeDims = getShapeDimensions(node.shape, node.displayLabel, {
     useAscii: graph.config.useAscii,
     padding,
+    direction: graph.config.graphDirection,
   })
 
   // Use shape-provided grid dimensions
@@ -400,6 +401,8 @@ export function createMapping(graph: AsciiGraph): void {
   const initialRoots: AsciiNode[] = []
 
   for (const node of graph.nodes) {
+    // Notes are placed last, beside their states (placeNotes)
+    if (node.shape === 'note') continue
     if (!nodesFound.has(node.name)) {
       initialRoots.push(node)
     }
@@ -478,7 +481,8 @@ export function createMapping(graph: AsciiGraph): void {
   // Note: when shouldSeparate, externalRootNodes + subgraphRootNodes = rootNodes
   //       otherwise, externalRootNodes = rootNodes and subgraphRootNodes is empty
   let placedCount = externalRootNodes.length + subgraphRootNodes.length
-  while (placedCount < graph.nodes.length) {
+  const noteCount = graph.nodes.filter(n => n.shape === 'note').length
+  while (placedCount < graph.nodes.length - noteCount) {
     const prevCount = placedCount
     for (const node of graph.nodes) {
       if (node.gridCoord === null) continue  // skip unplaced nodes
@@ -523,6 +527,7 @@ export function createMapping(graph: AsciiGraph): void {
     // Safety: break if no progress made (handles disconnected nodes)
     if (placedCount === prevCount) break
   }
+  placeNotes(graph)
 
   // Compute column widths and row heights
   for (const node of graph.nodes) {
@@ -535,6 +540,10 @@ export function createMapping(graph: AsciiGraph): void {
 
   // Route bundled edges through junction points
   processBundles(graph)
+  // Their ends are recorded first, so the other edges keep ends with other markers off them
+  for (const edge of graph.edges) {
+    if (edge.bundle) registerEdgeEnds(graph, edge)
+  }
 
   // Route non-bundled edges via A* and determine label positions
   for (const edge of graph.edges) {
@@ -572,7 +581,52 @@ function getEdgesFromNode(graph: AsciiGraph, node: AsciiNode): AsciiGraph['edges
   return graph.edges.filter(e => e.from.name === node.name)
 }
 
-/** Get all direct children of a node (targets of outgoing edges). */
+/**
+ * Get all direct children of a node (targets of outgoing edges).
+ * Notes are left out: they are placed beside their states after the rest (placeNotes).
+ */
 function getChildren(graph: AsciiGraph, node: AsciiNode): AsciiNode[] {
-  return getEdgesFromNode(graph, node).map(e => e.to)
+  return getEdgesFromNode(graph, node).map(e => e.to).filter(child => child.shape !== 'note')
+}
+
+/**
+ * Place each state diagram note beside its state, across the flow as the pictures do
+ * (note-placement.ts): in TD, in the state's row, to its right, or to its left for
+ * `note left of`; in LR, in its column, below it, or above it for `note left of`, as beside
+ * it the note would lie on the transitions. Where that spot is taken, or would be outside the
+ * grid, a column (or row) is opened there first: every placed node from it on moves one
+ * block out, so the note never ends up past other nodes. Edges are routed after this, so
+ * moving nodes breaks none.
+ */
+function placeNotes(graph: AsciiGraph): void {
+  const axis = graph.config.graphDirection === 'LR' ? 'y' : 'x'
+  for (const note of graph.nodes) {
+    if (note.shape !== 'note') continue
+    const edge = graph.edges.find(e => e.from === note || e.to === note)
+    const state = edge === undefined ? undefined : (edge.from === note ? edge.to : edge.from)
+    const before = edge?.from === note
+    const stateCoord = state?.gridCoord ?? { x: 0, y: 0 }
+    const spot: GridCoord = { ...stateCoord, [axis]: stateCoord[axis] + (before ? -4 : 4) }
+    if (spot[axis] < 0 || graph.grid.has(gridKey(spot))) {
+      // Before the state, the state itself moves out to open the line
+      openLine(graph, axis, before ? stateCoord[axis] : spot[axis])
+      if (before) spot[axis] = (state?.gridCoord ?? stateCoord)[axis] - 4
+    }
+    reserveSpotInGrid(graph, graph.nodes[note.index]!, spot, axis === 'x' ? 'TD' : 'LR')
+  }
+}
+
+/** Move every placed node at or past grid line `from` (a column for x, a row for y) one block (4 units) on */
+function openLine(graph: AsciiGraph, axis: 'x' | 'y', from: number): void {
+  const placed = graph.nodes.filter(n => n.gridCoord !== null)
+  graph.grid.clear()
+  for (const node of placed) {
+    const gc = node.gridCoord!
+    node.gridCoord = gc[axis] >= from ? { ...gc, [axis]: gc[axis] + 4 } : gc
+    for (let dx = 0; dx < 3; dx++) {
+      for (let dy = 0; dy < 3; dy++) {
+        graph.grid.set(gridKey({ x: node.gridCoord.x + dx, y: node.gridCoord.y + dy }), node)
+      }
+    }
+  }
 }

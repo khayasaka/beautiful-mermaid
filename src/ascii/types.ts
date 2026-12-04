@@ -6,7 +6,7 @@
 // and graph structures used by the ASCII/Unicode renderer.
 // ============================================================================
 
-import type { NodeShape } from '../types.ts'
+import type { NodeShape, EdgeEnd } from '../types.ts'
 
 // Re-export NodeShape for convenience
 export type { NodeShape }
@@ -105,6 +105,10 @@ export interface AsciiEdge {
   hasArrowStart: boolean
   /** Whether to render an arrowhead at the end (target end) of the edge */
   hasArrowEnd: boolean
+  /** The marker at the start where hasArrowStart is set: an arrow head (the default), a circle or a cross */
+  startKind?: EdgeEnd
+  /** The marker at the end where hasArrowEnd is set: an arrow head (the default), a circle or a cross */
+  endKind?: EdgeEnd
   /** Bundle this edge belongs to (if any). Set during bundling analysis. */
   bundle?: EdgeBundle
   /**

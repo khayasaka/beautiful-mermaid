@@ -190,3 +190,40 @@ export const stateEndRenderer: ShapeRenderer = {
     return { x: centerX, y: centerY }
   },
 }
+
+/**
+ * State fork and join pseudo-state renderer — a filled bar across the edges.
+ * Renders as (TD, and the bar stands upright in LR):
+ *   ━━━━━━━
+ *   ━━━━━━━   (Unicode; `=` in ASCII)
+ *   ━━━━━━━
+ *
+ * draw.ts fills the box; this sets its size, wide and low in TD and narrow and tall in LR,
+ * as Mermaid draws the bar (forkJoin.ts).
+ */
+export const stateForkRenderer: ShapeRenderer = {
+  getDimensions(_label: string, options: ShapeRenderOptions): ShapeDimensions {
+    const upright = options.direction === 'LR'
+    const width = upright ? 3 : 7
+    const height = upright ? 5 : 3
+    return {
+      width,
+      height,
+      labelArea: { x: Math.floor(width / 2), y: Math.floor(height / 2), width: 0, height: 0 },
+      gridColumns: upright ? [1, 1, 1] : [1, 5, 1],
+      gridRows: upright ? [1, 3, 1] : [1, 1, 1],
+    }
+  },
+
+  render(_label: string, dimensions: ShapeDimensions, options: ShapeRenderOptions): Canvas {
+    const { width, height } = dimensions
+    const canvas = mkCanvas(width - 1, height - 1)
+    const bar = options.useAscii ? (options.direction === 'LR' ? '#' : '=') : (options.direction === 'LR' ? '┃' : '━')
+    for (let x = 0; x < width; x++) {
+      for (let y = 0; y < height; y++) canvas[x]![y] = bar
+    }
+    return canvas
+  },
+
+  getAttachmentPoint: stateStartRenderer.getAttachmentPoint,
+}

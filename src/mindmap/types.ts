@@ -2,7 +2,7 @@
 // Mindmap — type definitions
 // ============================================================================
 
-export type MindmapShape = 'default' | 'rounded' | 'square' | 'circle' | 'hexagon'
+export type MindmapShape = 'default' | 'rounded' | 'square' | 'circle' | 'hexagon' | 'bang' | 'cloud'
 
 export interface MindmapNode {
   text: string

@@ -1,8 +1,9 @@
-import type { PositionedClassDiagram, PositionedClassNode, PositionedClassRelationship, ClassMember, RelationshipType } from './types.ts'
+import type { PositionedClassDiagram, PositionedClassNode, PositionedClassRelationship, ClassMember, ClassEndMarker } from './types.ts'
 import type { DiagramColors } from '../theme.ts'
 import { svgOpenTag, buildStyleBlock } from '../theme.ts'
 import { FONT_SIZES, FONT_WEIGHTS, STROKE_WIDTHS, estimateTextWidth, TEXT_BASELINE_SHIFT } from '../styles.ts'
 import { CLS } from './layout.ts'
+import { relationshipEnds } from './parser.ts'
 import { renderMultilineText, escapeXml as escapeXmlUtil } from '../multiline-utils.ts'
 
 // ============================================================================
@@ -47,6 +48,11 @@ export function renderClassSvg(
   parts.push(relationshipMarkerDefs())
   parts.push('</defs>')
 
+  // 0. Namespace frames, behind everything, drawn as flowchart subgraphs are (a header band with the name)
+  for (const ns of diagram.namespaces ?? []) {
+    parts.push(renderNamespace(ns))
+  }
+
   // 1. Relationship lines (rendered behind boxes)
   for (const rel of diagram.relationships) {
     parts.push(renderRelationship(rel))
@@ -64,6 +70,26 @@ export function renderClassSvg(
 
   parts.push('</svg>')
   return parts.join('\n')
+}
+
+/** A namespace's frame: an outer box and a header band with its name, as renderer.ts draws a subgraph */
+function renderNamespace(ns: NonNullable<PositionedClassDiagram['namespaces']>[number]): string {
+  const headerHeight = FONT_SIZES.groupHeader + 16
+  return [
+    `<g class="namespace" data-id="${escapeXmlUtil(ns.name)}">`,
+    `  <rect x="${ns.x}" y="${ns.y}" width="${ns.width}" height="${ns.height}" ` +
+      `rx="0" ry="0" fill="var(--_group-fill)" stroke="var(--_node-stroke)" stroke-width="${STROKE_WIDTHS.outerBox}" />`,
+    `  <rect x="${ns.x}" y="${ns.y}" width="${ns.width}" height="${headerHeight}" ` +
+      `rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="${STROKE_WIDTHS.outerBox}" />`,
+    '  ' + renderMultilineText(
+      ns.name,
+      ns.x + 12,
+      ns.y + headerHeight / 2,
+      FONT_SIZES.groupHeader,
+      `font-size="${FONT_SIZES.groupHeader}" font-weight="${FONT_WEIGHTS.groupHeader}" fill="var(--_text-sec)"`
+    ),
+    '</g>',
+  ].join('\n')
 }
 
 // ============================================================================
@@ -99,6 +125,10 @@ function relationshipMarkerDefs(): string {
     // Open arrow (association, dependency)
     `\n  <marker id="cls-arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto-start-reverse">` +
     `\n    <polyline points="0 0, 8 3, 0 6" fill="none" stroke="var(--_arrow)" stroke-width="1.5" />` +
+    `\n  </marker>` +
+    // Hollow circle (lollipop, `()--`) — at the line's end, next to the class
+    `\n  <marker id="cls-lollipop" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto-start-reverse">` +
+    `\n    <circle cx="6" cy="6" r="5" fill="var(--bg)" stroke="var(--_arrow)" stroke-width="1.5" />` +
     `\n  </marker>`
   )
 }
@@ -242,11 +272,11 @@ function renderRelationship(rel: PositionedClassRelationship): string {
   if (rel.points.length < 2) return ''
 
   const pathData = rel.points.map(p => `${p.x},${p.y}`).join(' ')
-  const isDashed = rel.type === 'dependency' || rel.type === 'realization'
-  const dashArray = isDashed ? ' stroke-dasharray="6 4"' : ''
+  const ends = relationshipEnds(rel)
+  const dashArray = ends.dashed ? ' stroke-dasharray="6 4"' : ''
 
-  // Determine markers based on relationship type and which end has the marker
-  const markers = getRelationshipMarkers(rel.type, rel.markerAt)
+  // Each end draws its own marker, as written (`*--o` has one at each end, `--` none)
+  const markers = getRelationshipMarkers(ends.fromEnd, ends.toEnd)
 
   // Build semantic data attributes for relationship inspection:
   // - class="class-relationship": CSS targeting
@@ -279,35 +309,29 @@ function renderRelationship(rel: PositionedClassRelationship): string {
 }
 
 /**
- * Get marker-start/marker-end attributes for a relationship type.
- * Uses `markerAt` from the parser to place the marker on the correct end:
- *   - 'from' → marker-start (prefix arrows like `<|--`, `*--`, `o--`)
- *   - 'to'   → marker-end   (suffix arrows like `..|>`, `-->`, `--*`)
+ * Get marker-start/marker-end attributes for a relationship's two ends:
+ *   - fromEnd → marker-start (written before the line, like `<|--`, `*--`, `o--`)
+ *   - toEnd   → marker-end   (written after it, like `..|>`, `-->`, `--*`)
  */
-function getRelationshipMarkers(type: RelationshipType, markerAt: 'from' | 'to'): string {
-  const markerId = getMarkerDefId(type)
-  if (!markerId) return ''
-
-  if (markerAt === 'from') {
-    return ` marker-start="url(#${markerId})"`
-  } else {
-    return ` marker-end="url(#${markerId})"`
-  }
+function getRelationshipMarkers(fromEnd: ClassEndMarker, toEnd: ClassEndMarker): string {
+  const start = getMarkerDefId(fromEnd)
+  const end = getMarkerDefId(toEnd)
+  return (start ? ` marker-start="url(#${start})"` : '') + (end ? ` marker-end="url(#${end})"` : '')
 }
 
-/** Map relationship type to its SVG marker definition ID */
-function getMarkerDefId(type: RelationshipType): string | null {
-  switch (type) {
-    case 'inheritance':
-    case 'realization':
+/** Map an end marker to its SVG marker definition ID */
+function getMarkerDefId(marker: ClassEndMarker): string | null {
+  switch (marker) {
+    case 'triangle':
       return 'cls-inherit'
-    case 'composition':
+    case 'filled-diamond':
       return 'cls-composition'
-    case 'aggregation':
+    case 'diamond':
       return 'cls-aggregation'
-    case 'association':
-    case 'dependency':
+    case 'arrow':
       return 'cls-arrow'
+    case 'lollipop':
+      return 'cls-lollipop'
     default:
       return null
   }

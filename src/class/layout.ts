@@ -13,6 +13,7 @@ import type { RenderOptions, Point } from '../types.ts'
 import { estimateTextWidth, estimateMonoTextWidth, FONT_SIZES, FONT_WEIGHTS } from '../styles.ts'
 import { measureMultilineText } from '../text-metrics.ts'
 import { elkLayoutSync } from '../elk-instance.ts'
+import { relationshipEnds } from './parser.ts'
 
 /** Layout constants for class diagrams */
 export const CLS = {
@@ -29,6 +30,9 @@ export const CLS = {
   nodeSpacing: 40,
   layerSpacing: 60,
 } as const
+
+/** The ids of the compound nodes that stand for namespaces in the ELK graph */
+const NAMESPACE_PREFIX = '__namespace_'
 
 type ClassSizeMap = Map<string, { width: number; height: number; headerHeight: number; attrHeight: number; methodHeight: number }>
 
@@ -76,10 +80,25 @@ function buildClassElkGraph(
     edges: [],
   }
 
+  // Namespaces are compound nodes holding their classes, with room for a header as flowchart
+  // subgraphs have; edges stay at the root, and ELK routes them across the namespaces
+  const namespaceOf = new Map<string, number>()
+  diagram.namespaces.forEach((ns, i) => ns.classIds.forEach(id => namespaceOf.set(id, i)))
+  const namespaceNodes: ElkNode[] = diagram.namespaces.map((_, i) => ({
+    id: `${NAMESPACE_PREFIX}${i}`,
+    layoutOptions: { 'elk.padding': '[top=44,left=16,bottom=16,right=16]' },
+    children: [],
+  }))
+  if (namespaceNodes.length > 0) elkGraph.layoutOptions!['elk.hierarchyHandling'] = 'INCLUDE_CHILDREN'
+
   for (const cls of diagram.classes) {
     const size = classSizes.get(cls.id)!
-    elkGraph.children!.push({ id: cls.id, width: size.width, height: size.height })
+    const ns = namespaceOf.get(cls.id)
+    const parent = ns === undefined ? elkGraph : namespaceNodes[ns]!
+    parent.children!.push({ id: cls.id, width: size.width, height: size.height })
   }
+  // A namespace without classes is left out, as there is nothing to frame
+  elkGraph.children!.push(...namespaceNodes.filter(n => n.children!.length > 0))
 
   for (let i = 0; i < diagram.relationships.length; i++) {
     const rel = diagram.relationships[i]!
@@ -104,7 +123,19 @@ function extractClassLayout(
   for (const cls of diagram.classes) classLookup.set(cls.id, cls)
 
   const positionedClasses: PositionedClassNode[] = []
+  const namespaces: NonNullable<PositionedClassDiagram['namespaces']> = []
+  // The classes at the root, and those in namespaces, whose positions are relative to the namespace
+  const placed: Array<{ child: ElkNode; dx: number; dy: number }> = []
   for (const child of result.children ?? []) {
+    if (child.id.startsWith(NAMESPACE_PREFIX)) {
+      const ns = diagram.namespaces[Number(child.id.slice(NAMESPACE_PREFIX.length))]!
+      namespaces.push({ name: ns.name, x: child.x ?? 0, y: child.y ?? 0, width: child.width ?? 0, height: child.height ?? 0 })
+      for (const inner of child.children ?? []) placed.push({ child: inner, dx: child.x ?? 0, dy: child.y ?? 0 })
+    } else {
+      placed.push({ child, dx: 0, dy: 0 })
+    }
+  }
+  for (const { child, dx, dy } of placed) {
     const cls = classLookup.get(child.id)
     if (cls) {
       const size = classSizes.get(cls.id)!
@@ -114,8 +145,8 @@ function extractClassLayout(
         annotation: cls.annotation,
         attributes: cls.attributes,
         methods: cls.methods,
-        x: child.x ?? 0,
-        y: child.y ?? 0,
+        x: (child.x ?? 0) + dx,
+        y: (child.y ?? 0) + dy,
         width: child.width ?? size.width,
         height: child.height ?? size.height,
         headerHeight: size.headerHeight,
@@ -125,21 +156,31 @@ function extractClassLayout(
     }
   }
 
+  // The namespace frame holding both classes, if one does
+  const sameNamespace = (from: string, to: string) => {
+    const ns = diagram.namespaces.find(n => n.classIds.includes(from) && n.classIds.includes(to))
+    return ns === undefined ? undefined : namespaces.find(f => f.name === ns.name)
+  }
+
   const relationships: PositionedClassRelationship[] = []
-  for (let i = 0; i < (result.edges?.length ?? 0); i++) {
-    const elkEdge = result.edges![i]!
-    const rel = diagram.relationships[i]!
+  for (const elkEdge of result.edges ?? []) {
+    // By id, as edges are `e<index>` (buildClassElkGraph)
+    const rel = diagram.relationships[Number(elkEdge.id.slice(1))]!
+    // ELK gives an edge between two classes of one namespace relative to that namespace
+    const home = sameNamespace(rel.from, rel.to)
+    const dx = home?.x ?? 0
+    const dy = home?.y ?? 0
 
     const points: Point[] = []
     if (elkEdge.sections && elkEdge.sections.length > 0) {
       const section = elkEdge.sections[0]!
-      points.push({ x: section.startPoint.x, y: section.startPoint.y })
+      points.push({ x: section.startPoint.x + dx, y: section.startPoint.y + dy })
       if (section.bendPoints) {
         for (const bp of section.bendPoints) {
-          points.push({ x: bp.x, y: bp.y })
+          points.push({ x: bp.x + dx, y: bp.y + dy })
         }
       }
-      points.push({ x: section.endPoint.x, y: section.endPoint.y })
+      points.push({ x: section.endPoint.x + dx, y: section.endPoint.y + dy })
     }
 
     let labelPosition: Point | undefined
@@ -147,8 +188,8 @@ function extractClassLayout(
       const label = elkEdge.labels[0]!
       if (label.x != null && label.y != null) {
         labelPosition = {
-          x: label.x + (label.width ?? 0) / 2,
-          y: label.y + (label.height ?? 0) / 2,
+          x: label.x + (label.width ?? 0) / 2 + dx,
+          y: label.y + (label.height ?? 0) / 2 + dy,
         }
       }
     }
@@ -161,6 +202,7 @@ function extractClassLayout(
       label: rel.label,
       fromCardinality: rel.fromCardinality,
       toCardinality: rel.toCardinality,
+      ...relationshipEnds(rel),
       points,
       labelPosition,
     })
@@ -171,6 +213,7 @@ function extractClassLayout(
     height: result.height ?? 400,
     classes: positionedClasses,
     relationships,
+    ...(namespaces.length > 0 ? { namespaces } : {}),
   }
 }
 

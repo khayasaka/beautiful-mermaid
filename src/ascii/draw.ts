@@ -21,6 +21,7 @@ import { gridToDrawingCoord, lineToDrawing } from './grid.ts'
 import { splitLines } from './multiline-utils.ts'
 import { getCorners } from './shapes/corners.ts'
 import { getShapeAttachmentPoint } from './shapes/index.ts'
+import type { EdgeEnd } from '../types.ts'
 
 // ============================================================================
 // Node drawing — renders a node using shape-aware rendering
@@ -95,6 +96,26 @@ function drawBoxWithGridDimensions(node: AsciiNode, graph: AsciiGraph): Canvas {
   box[to.x]![from.y] = effectiveCorners.tr
   box[from.x]![to.y] = effectiveCorners.bl
   box[to.x]![to.y] = effectiveCorners.br
+
+  // A fork or join bar is filled, so it reads as one thick bar rather than a box
+  if (node.shape === 'state-fork') {
+    // Across the edges: a horizontal bar in TD, an upright one in LR (shapes/state.ts sizes it)
+    const upright = graph.config.graphDirection === 'LR'
+    const bar = useAscii ? (upright ? '#' : '=') : (upright ? '┃' : '━')
+    for (let x = from.x; x <= to.x; x++) {
+      for (let y = from.y; y <= to.y; y++) box[x]![y] = bar
+    }
+  }
+
+  // A start or end pseudo-state is a point, not a box: only its mark at the centre, where the
+  // edges attach (the lines are run up to it once all edges are drawn, extendPseudoStateEdges)
+  if (node.shape === 'state-start' || node.shape === 'state-end') {
+    const point = mkCanvas(Math.max(from.x, to.x), Math.max(from.y, to.y))
+    const { cx, cy } = pseudoStateBounds(node, graph)
+    const dc = node.drawingCoord!
+    point[cx - dc.x]![cy - dc.y] = pseudoStateMark(node.shape, useAscii)
+    return point
+  }
 
   // Center the multi-line display label inside the box
   const label = node.displayLabel
@@ -397,6 +418,7 @@ export function drawArrow(
       graph,
       linesDrawn[linesDrawn.length - 1]!,
       lineDirs[lineDirs.length - 1]!,
+      edge.endKind,
     )
   } else {
     arrowHeadEndCanvas = copyCanvas(graph.canvas)
@@ -420,7 +442,7 @@ export function drawArrow(
 
     // Create a synthetic line ending at the arrow position for drawArrowHead
     const syntheticLine: DrawingCoord[] = [firstPoint, arrowPos]
-    arrowHeadStartCanvas = drawArrowHead(graph, syntheticLine, startDir)
+    arrowHeadStartCanvas = drawArrowHead(graph, syntheticLine, startDir, edge.startKind)
   } else {
     arrowHeadStartCanvas = copyCanvas(graph.canvas)
   }
@@ -514,10 +536,21 @@ function drawBoxStart(
  * Draw the arrowhead at the end of an edge path.
  * Uses triangular Unicode symbols (▲▼◄►) or ASCII symbols (^v<>).
  */
+/**
+ * The character for a circle (--o) or cross (--x) end, which looks the same whichever way
+ * the line runs; undefined for an arrow head, whose character follows the line's direction.
+ */
+function endShapeChar(kind: EdgeEnd | undefined, useAscii: boolean): string | undefined {
+  if (kind === 'circle') return useAscii ? 'o' : '●'
+  if (kind === 'cross') return useAscii ? 'x' : '×'
+  return undefined
+}
+
 function drawArrowHead(
   graph: AsciiGraph,
   lastLine: DrawingCoord[],
   fallbackDir: Direction,
+  kind?: EdgeEnd,
 ): Canvas {
   const canvas = copyCanvas(graph.canvas)
   if (lastLine.length === 0) return canvas
@@ -564,7 +597,7 @@ function drawArrowHead(
     }
   }
 
-  canvas[lastPos.x]![lastPos.y] = char
+  canvas[lastPos.x]![lastPos.y] = endShapeChar(kind, graph.config.useAscii) ?? char
   return canvas
 }
 
@@ -674,9 +707,15 @@ function drawTextOnLine(canvas: Canvas, line: DrawingCoord[], label: string, isU
   for (let i = 0; i < lines.length; i++) {
     const lineText = lines[i]!
     const startX = middleX - Math.floor(lineText.length / 2)
-    drawText(canvas, { x: startX, y: startY + i }, lineText)
+    // A space inside the label hides the edge under it too: merging skips spaces, so a label
+    // centred on a vertical edge let the edge show through (`n <│10`). LABEL_SPACE is merged
+    // as a letter and turned back into a space once the labels are merged
+    drawText(canvas, { x: startX, y: startY + i }, lineText.replaceAll(' ', LABEL_SPACE))
   }
 }
+
+/** A space inside an edge label, while the labels are merged (see drawTextOnLine) */
+const LABEL_SPACE = ' '
 
 // ============================================================================
 // Node attachment point helper
@@ -942,7 +981,7 @@ function drawBundleArrowhead(graph: AsciiGraph, bundle: EdgeBundle): Canvas {
     else char = 'v'  // default
   }
 
-  canvas[dc.x]![dc.y] = char
+  canvas[dc.x]![dc.y] = endShapeChar(bundle.edges[0]?.endKind, graph.config.useAscii) ?? char
   return canvas
 }
 
@@ -984,7 +1023,7 @@ function drawBundledEdgeArrowhead(graph: AsciiGraph, edge: AsciiEdge): Canvas {
     else char = 'v'  // default
   }
 
-  canvas[dc.x]![dc.y] = char
+  canvas[dc.x]![dc.y] = endShapeChar(edge.endKind, graph.config.useAscii) ?? char
   return canvas
 }
 
@@ -1238,6 +1277,78 @@ function fillRolesForNodeBox(
   }
 }
 
+/** The mark of a start (filled circle) or end (bullseye) pseudo-state, as Mermaid's pictures draw them */
+function pseudoStateMark(shape: string, useAscii: boolean): string {
+  if (shape === 'state-start') return useAscii ? '*' : '●'
+  return useAscii ? '@' : '◎'
+}
+
+/**
+ * The area a start or end pseudo-state's box takes on the canvas, and its centre: the point of
+ * its content cell, where its edges attach
+ */
+function pseudoStateBounds(node: AsciiNode, graph: AsciiGraph): { left: number; top: number; right: number; bottom: number; cx: number; cy: number } {
+  const gc = node.gridCoord!
+  const dc = node.drawingCoord!
+  const w = (graph.columnWidth.get(gc.x) ?? 0) + (graph.columnWidth.get(gc.x + 1) ?? 0)
+  const h = (graph.rowHeight.get(gc.y) ?? 0) + (graph.rowHeight.get(gc.y + 1) ?? 0)
+  const centre = gridToDrawingCoord(graph, { x: gc.x + 1, y: gc.y + 1 })
+  return { left: dc.x, top: dc.y, right: dc.x + w, bottom: dc.y + h, cx: centre.x, cy: centre.y }
+}
+
+/**
+ * Run the edges of start and end pseudo-states on from the edge of their (undrawn) box to their
+ * mark at the centre. An edge arriving with a head has it moved next to the mark, so the head
+ * points at the point rather than at empty space.
+ */
+function extendPseudoStateEdges(graph: AsciiGraph): void {
+  const useAscii = graph.config.useAscii
+  const canvas = graph.canvas
+  const at = (x: number, y: number): string => canvas[x]?.[y] ?? ' '
+  const put = (x: number, y: number, ch: string, role: CharRole): void => {
+    if (canvas[x] === undefined || y < 0 || y >= canvas[x]!.length) return
+    canvas[x]![y] = ch
+    setRole(graph.roleCanvas, x, y, role)
+  }
+  const V = useAscii ? '|' : '│'
+  const H = useAscii ? '-' : '─'
+  for (const node of graph.nodes) {
+    if (node.shape !== 'state-start' && node.shape !== 'state-end') continue
+    if (!node.gridCoord || !node.drawingCoord) continue
+    const b = pseudoStateBounds(node, graph)
+    // Each side: the cell just outside the box on the mark's row or column, the step from it
+    // towards the mark, the characters an edge there may have, and the head of one arriving
+    const sides = [
+      { x: b.cx, y: b.top - 1, dx: 0, dy: 1, line: V, connects: VERTICAL_LINE_CHARS, head: useAscii ? 'v' : '▼' },
+      { x: b.cx, y: b.bottom + 1, dx: 0, dy: -1, line: V, connects: VERTICAL_LINE_CHARS, head: useAscii ? '^' : '▲' },
+      { x: b.left - 1, y: b.cy, dx: 1, dy: 0, line: H, connects: HORIZONTAL_LINE_CHARS, head: useAscii ? '>' : '►' },
+      { x: b.right + 1, y: b.cy, dx: -1, dy: 0, line: H, connects: HORIZONTAL_LINE_CHARS, head: useAscii ? '<' : '◄' },
+    ]
+    for (const side of sides) {
+      const outside = at(side.x, side.y)
+      const arrives = outside === side.head
+      if (!arrives && !side.connects.has(outside)) continue
+      // From the box's edge to the cell before the mark
+      let x = side.x + side.dx
+      let y = side.y + side.dy
+      while (x !== b.cx || y !== b.cy) {
+        put(x, y, side.line, 'line')
+        x += side.dx
+        y += side.dy
+      }
+      if (arrives) {
+        put(side.x, side.y, side.line, 'line')
+        put(b.cx - side.dx, b.cy - side.dy, side.head, 'arrow')
+      }
+    }
+  }
+}
+
+/** Characters an edge leaving a box upwards or downwards may start with */
+const VERTICAL_LINE_CHARS = new Set(['│', '|', '┃', '╎', '┆', ':', '┬', '┴', '┼', '├', '┤', '+'])
+/** Characters an edge leaving a box to the left or right may start with */
+const HORIZONTAL_LINE_CHARS = new Set(['─', '-', '━', '╌', '┄', '.', '┬', '┴', '┼', '├', '┤', '+'])
+
 /**
  * Main draw function — renders the entire graph onto the canvas.
  * Drawing order matters for correct layering:
@@ -1309,8 +1420,9 @@ export function drawGraph(graph: AsciiGraph): Canvas {
         lineCanvases.push(sharedPathC)
         cornerCanvases.push(sharedCornersC)
 
-        // Draw arrowhead at target for fan-in (once for all edges in bundle)
-        if (bundle.type === 'fan-in') {
+        // Draw arrowhead at target for fan-in (once for all edges in bundle), where the
+        // edges have one; a bundle holds only edges with the same ends (canBundle)
+        if (bundle.type === 'fan-in' && bundle.edges[0]?.hasArrowEnd) {
           const arrowHeadC = drawBundleArrowhead(graph, bundle)
           arrowHeadEndCanvases.push(arrowHeadC)
         }
@@ -1360,6 +1472,12 @@ export function drawGraph(graph: AsciiGraph): Canvas {
 
   graph.canvas = mergeCanvases(graph.canvas, zero, useAscii, ...labelCanvases)
   fillRolesFromCanvases(graph.roleCanvas, labelCanvases, zero, 'text')
+  // The spaces inside labels have covered the edges under them: make them spaces again
+  for (const column of graph.canvas) {
+    for (let y = 0; y < column.length; y++) if (column[y] === LABEL_SPACE) column[y] = ' '
+  }
+
+  extendPseudoStateEdges(graph)
 
   // Draw subgraph labels last (on top)
   for (const sg of graph.subgraphs) {
@@ -1369,5 +1487,28 @@ export function drawGraph(graph: AsciiGraph): Canvas {
     fillRolesFromCanvas(graph.roleCanvas, labelCanvas, offset, 'text')
   }
 
+  // Start and end points no longer fill their boxes, which can leave blank rows and columns at
+  // the edges of the drawing (a start at the top, an end at the right): drop them
+  if (graph.nodes.some(n => n.shape === 'state-start' || n.shape === 'state-end')) trimBlankMargins(graph)
+
   return graph.canvas
+}
+
+/** Remove the rows and columns at the canvas's edges that hold only spaces, from the roles too */
+function trimBlankMargins(graph: AsciiGraph): void {
+  const canvas = graph.canvas
+  const height = canvas[0]?.length ?? 0
+  const blankColumn = (x: number) => canvas[x]!.every(ch => ch === ' ')
+  const blankRow = (y: number) => canvas.every(column => (column[y] ?? ' ') === ' ')
+  let left = 0
+  while (left < canvas.length - 1 && blankColumn(left)) left++
+  let right = canvas.length - 1
+  while (right > left && blankColumn(right)) right--
+  let top = 0
+  while (top < height - 1 && blankRow(top)) top++
+  let bottom = height - 1
+  while (bottom > top && blankRow(bottom)) bottom--
+  const cut = <T>(columns: T[][]): T[][] => columns.slice(left, right + 1).map(column => column.slice(top, bottom + 1))
+  graph.canvas = cut(canvas)
+  graph.roleCanvas = cut(graph.roleCanvas)
 }

@@ -27,7 +27,19 @@ export function convertToAsciiGraph(parsed: MermaidGraph, config: AsciiConfig): 
   const nodeMap = new Map<string, AsciiNode>()
   let index = 0
 
+  // A node with a subgraph's id was made by an edge written before the subgraph (X --> S,
+  // then subgraph S); the subgraph stands for it, as in the SVG layout, so it gets no box
+  const subgraphIds = new Set<string>()
+  const collectIds = (sgs: MermaidSubgraph[]): void => {
+    for (const sg of sgs) {
+      subgraphIds.add(sg.id)
+      collectIds(sg.children)
+    }
+  }
+  collectIds(parsed.subgraphs)
+
   for (const [id, mNode] of parsed.nodes) {
+    if (subgraphIds.has(id)) continue
     const asciiNode: AsciiNode = {
       // Use the parser ID as the unique identity key to avoid collisions
       // when multiple nodes share the same label (e.g. A[Web Server], C[Web Server]).
@@ -68,6 +80,8 @@ export function convertToAsciiGraph(parsed: MermaidGraph, config: AsciiConfig): 
       style: mEdge.style,
       hasArrowStart: mEdge.hasArrowStart,
       hasArrowEnd: mEdge.hasArrowEnd,
+      startKind: mEdge.startKind,
+      endKind: mEdge.endKind,
     })
   }
 

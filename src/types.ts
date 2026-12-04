@@ -14,9 +14,24 @@ export interface MermaidGraph {
   nodeStyles: Map<string, Record<string, string>>
   /** Maps edge indices (or 'default') to inline styles from `linkStyle` directives */
   linkStyles: Map<number | 'default', Record<string, string>>
+  /**
+   * Room laid out around nodes, with the node at least `minWidth` wide and `minHeight` high
+   * inside it: where a state diagram's notes go after layout (note-placement.ts)
+   */
+  nodeRoom?: Map<string, NodeRoom>
 }
 
 export type Direction = 'TD' | 'TB' | 'LR' | 'BT' | 'RL'
+
+/** Room laid out around a node (MermaidGraph.nodeRoom) */
+export interface NodeRoom {
+  left: number
+  right: number
+  top: number
+  bottom: number
+  minWidth: number
+  minHeight: number
+}
 
 export interface MermaidNode {
   id: string
@@ -42,6 +57,9 @@ export type NodeShape =
   // Batch 3 state diagram pseudostates
   | 'state-start'    // filled circle (start pseudostate)
   | 'state-end'      // bullseye circle (end pseudostate)
+  | 'state-fork'     // filled bar (<<fork>> and <<join>> pseudostates)
+  | 'state-choice'   // small diamond without a label (<<choice>> pseudostate)
+  | 'note'           // a state diagram's note: a box with a folded corner
 
 export interface MermaidEdge {
   source: string
@@ -52,9 +70,16 @@ export interface MermaidEdge {
   hasArrowStart: boolean
   /** Whether to render an arrowhead at the end (target end) of the edge */
   hasArrowEnd: boolean
+  /** The marker at the start where hasArrowStart is set: an arrow head (the default), a circle (o--o) or a cross (x--x) */
+  startKind?: EdgeEnd
+  /** The marker at the end where hasArrowEnd is set: an arrow head (the default), a circle (--o) or a cross (--x) */
+  endKind?: EdgeEnd
 }
 
 export type EdgeStyle = 'solid' | 'dotted' | 'thick'
+
+/** The shape of the marker at an end of a flowchart edge, as in Mermaid's arrow_point, arrow_circle and arrow_cross */
+export type EdgeEnd = 'arrow' | 'circle' | 'cross'
 
 export interface MermaidSubgraph {
   id: string
@@ -96,6 +121,8 @@ export interface PositionedEdge {
   style: EdgeStyle
   hasArrowStart: boolean
   hasArrowEnd: boolean
+  startKind?: EdgeEnd
+  endKind?: EdgeEnd
   /** Full path including bends — array of {x, y} points */
   points: Point[]
   /** Layout-computed label center position (avoids label-label collisions) */

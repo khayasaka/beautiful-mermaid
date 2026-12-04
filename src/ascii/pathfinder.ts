@@ -114,15 +114,35 @@ function isFreeInGrid(grid: Map<string, AsciiNode>, c: GridCoord): boolean {
   return !grid.has(gridKey(c))
 }
 
+/** How far past the nodes and the two ends a path may go, enough to go round any node */
+const SEARCH_MARGIN = 4
+
 /**
  * Find a path from `from` to `to` on the grid using A*.
  * Returns the path as an array of GridCoords, or null if no path exists.
+ *
+ * The search stays within the nodes' extent and the two ends, plus a margin.
+ * The grid is otherwise unbounded to the right and below, so an end no path
+ * can reach (such as one outside the grid) would make the search run until
+ * memory ran out.
  */
 export function getPath(
   grid: Map<string, AsciiNode>,
   from: GridCoord,
   to: GridCoord,
 ): GridCoord[] | null {
+  let maxX = Math.max(from.x, to.x)
+  let maxY = Math.max(from.y, to.y)
+  for (const node of new Set(grid.values())) {
+    const c = node.gridCoord
+    if (!c) continue
+    // A node takes a 3×3 block of cells from its coordinate
+    maxX = Math.max(maxX, c.x + 2)
+    maxY = Math.max(maxY, c.y + 2)
+  }
+  maxX += SEARCH_MARGIN
+  maxY += SEARCH_MARGIN
+
   const pq = new MinHeap()
   pq.push({ coord: from, priority: 0 })
 
@@ -150,6 +170,7 @@ export function getPath(
 
     for (const dir of MOVE_DIRS) {
       const next: GridCoord = { x: current.x + dir.x, y: current.y + dir.y }
+      if (next.x > maxX || next.y > maxY) continue
 
       // Allow moving to the destination even if it's occupied (it's a node boundary)
       if (!isFreeInGrid(grid, next) && !gridCoordEquals(next, to)) {

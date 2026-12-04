@@ -8,21 +8,23 @@ import { normalizeBrTags } from '../multiline-utils.ts'
 //
 // Supported syntax:
 //   CUSTOMER ||--o{ ORDER : places
+//   CUSTOMER only one to zero or more ORDER : places
+//   "LINE ITEM" ||--|| p[Product] : "is for"
 //   CUSTOMER {
 //     string name PK
 //     int age
 //     string email UK "user email"
 //   }
 //
-// Cardinality notation:
-//   ||  exactly one
-//   o|  zero or one (also |o)
-//   }|  one or more (also |{)
-//   o{  zero or more (also {o)
+// Cardinality notation (either side; the words are Mermaid's aliases):
+//   ||  exactly one    (also one, only one, 1)
+//   o|  zero or one    (also |o, zero or one, one or zero)
+//   }|  one or more    (also |{, one or more, one or many, many(1), 1+)
+//   o{  zero or more   (also }o, zero or more, zero or many, many, many(0), 0+)
 //
 // Line style:
-//   --  identifying (solid line)
-//   ..  non-identifying (dashed line)
+//   --  identifying (solid line; also to)
+//   ..  non-identifying (dashed line; also .- -. optionally to)
 // ============================================================================
 
 /**
@@ -58,12 +60,17 @@ export function parseErDiagram(lines: string[]): ErDiagram {
       continue
     }
 
-    // --- Entity block start: `ENTITY_NAME {` ---
-    const entityBlockMatch = line.match(/^(\S+)\s*\{$/)
-    if (entityBlockMatch) {
-      const id = entityBlockMatch[1]!
+    // --- Statements read by Mermaid but not drawn here (title, styles, subgraphs) ---
+    if (SKIPPED_STATEMENT.test(line)) continue
+
+    // --- Entity on its own: `ENTITY`, `ENTITY {`, `ENTITY {}`, with `[Alias]` and `:::class` ---
+    // Mermaid draws an entity named on its own line too; `{` opens its attributes
+    const entityMatch = line.match(ENTITY_LINE)
+    if (entityMatch) {
+      const id = unquote(entityMatch[1]!)
       const entity = ensureEntity(entityMap, id)
-      currentEntity = entity
+      if (entityMatch[2] !== undefined) entity.label = normalizeBrTags(unquote(entityMatch[2]))
+      if (entityMatch[3] === '{') currentEntity = entity
       continue
     }
 
@@ -76,6 +83,12 @@ export function parseErDiagram(lines: string[]): ErDiagram {
       diagram.relationships.push(rel)
       continue
     }
+
+    // A relationship or an entity block that could not be read was dropped before, with the
+    // relationship or the entity and its attributes; Mermaid fails on it, and so does this,
+    // so the diagram is left as code
+    if (RELATIONSHIP_LIKE.test(line)) throw new Error(`Unreadable relationship: "${line}"`)
+    if (/\{\s*$/.test(line)) throw new Error(`Unreadable entity: "${line}"`)
   }
 
   diagram.entities = [...entityMap.values()]
@@ -124,58 +137,70 @@ function parseAttribute(line: string): ErAttribute | null {
   return { type, name, keys, comment }
 }
 
+// The words Mermaid's lexer (erDiagram.jison) reads, case ignored as there.
+// An entity name is quoted (spaces allowed) or a run of letters, digits and `-` `_` `*` `.`
+const NAME = String.raw`"[^"]*"|(?:[^\x00-\x7F]|[\w\-*.])+`
+// `:::class` after a name sets a style, which is not drawn
+const CLASSES = String.raw`(?:\s*:::[\w\-,]+)?`
+// Cardinalities, the longer words first so `one or more` is not read as `one`
+const CARDINALITY = String.raw`one or zero|one or more|one or many|zero or one|zero or more|zero or many|only one|many\(0\)|many\(1\)|many|one|1\+|0\+|1|\|o|\}o|\}\||\|\||o\||o\{|\|\{|u`
+const LINE_STYLE = String.raw`optionally to|to|--|\.\.|\.-|-\.`
+
+const RELATIONSHIP = new RegExp(
+  `^(${NAME})${CLASSES}\\s*(${CARDINALITY})\\s*(${LINE_STYLE})\\s*(${CARDINALITY})\\s*(${NAME})${CLASSES}\\s*:\\s*(.+)$`,
+  'i'
+)
+const ENTITY_LINE = new RegExp(`^(${NAME})(?:\\s*\\[\\s*(${NAME})\\s*\\])?${CLASSES}\\s*(\\{\\s*\\}|\\{)?$`, 'i')
+// A line style between two words, as a relationship has
+const RELATIONSHIP_LIKE = /--|\.\.|\.-|-\.|\sto\s/i
+// Statements read by Mermaid but not drawn here
+const SKIPPED_STATEMENT = /^(?:title|accTitle|accDescr|direction|classDef|class|style|subgraph|end)\b/i
+
+/** A name with its quotes taken off */
+function unquote(name: string): string {
+  return name.startsWith('"') && name.endsWith('"') && name.length >= 2 ? name.slice(1, -1) : name
+}
+
 /**
- * Parse a relationship line.
+ * Parse a relationship line, as Mermaid's grammar reads it: name, cardinality,
+ * line style, cardinality, name, `:` and the label.
  *
- * Cardinality symbols on each side of the line style:
- *   Left side (entity1):  ||  |o  o|  }|  |{  o{  {o
- *   Line:                 --  (identifying) or  ..  (non-identifying)
- *   Right side (entity2): ||  o|  |o  |{  }|  {o  o{
+ * Cardinalities (either side, in symbols or words):
+ *   ||  |o  o|  }|  |{  }o  o{, and one, only one, 1, zero or one, one or zero,
+ *   zero or more, zero or many, many, many(0), 0+, one or more, one or many, many(1), 1+
+ * Line style: -- or to (identifying), .. .- -. or optionally to (non-identifying)
  *
  * Full pattern example: CUSTOMER ||--o{ ORDER : places
  */
 function parseRelationshipLine(line: string): ErRelationship | null {
-  // Match: ENTITY1 <cardinality_and_line> ENTITY2 : label
-  const match = line.match(/^(\S+)\s+([|o}{]+(?:--|\.\.)[|o}{]+)\s+(\S+)\s*:\s*(.+)$/)
+  const match = line.match(RELATIONSHIP)
   if (!match) return null
 
-  const entity1 = match[1]!
-  const cardinalityStr = match[2]!
-  const entity2 = match[3]!
+  const entity1 = unquote(match[1]!)
+  const cardinality1 = parseCardinality(match[2]!)
+  const lineStyle = match[3]!.toLowerCase()
+  const cardinality2 = parseCardinality(match[4]!)
+  const entity2 = unquote(match[5]!)
   // Strip surrounding quotes if present, then normalize br tags
-  const rawLabel = match[4]!.trim().replace(/^["']|["']$/g, '')
+  const rawLabel = match[6]!.trim().replace(/^["']|["']$/g, '')
   const label = normalizeBrTags(rawLabel)
-
-  // Split the cardinality string into left side, line style, right side
-  const lineMatch = cardinalityStr.match(/^([|o}{]+)(--|\.\.?)([|o}{]+)$/)
-  if (!lineMatch) return null
-
-  const leftStr = lineMatch[1]!
-  const lineStyle = lineMatch[2]!
-  const rightStr = lineMatch[3]!
-
-  const cardinality1 = parseCardinality(leftStr)
-  const cardinality2 = parseCardinality(rightStr)
-  const identifying = lineStyle === '--'
-
-  if (!cardinality1 || !cardinality2) return null
+  const identifying = lineStyle === '--' || lineStyle === 'to'
 
   return { entity1, entity2, cardinality1, cardinality2, label, identifying }
 }
 
-/** Parse a cardinality notation string into a Cardinality type */
-function parseCardinality(str: string): Cardinality | null {
-  // Normalize: sort the characters to handle both orders (e.g., |o and o|)
-  const sorted = str.split('').sort().join('')
-
-  // Exact one: || → sorted "||"
-  if (sorted === '||') return 'one'
-  // Zero or one: o| or |o → sorted "o|" (o=111 < |=124 in char codes)
-  if (sorted === 'o|') return 'zero-one'
-  // One or more: }| or |{ → sorted "|}" or "{|"
-  if (sorted === '|}' || sorted === '{|') return 'many'
-  // Zero or more: o{ or {o → sorted "{o" or "o{"
-  if (sorted === '{o' || sorted === 'o{') return 'zero-many'
-
-  return null
+/** Parse a cardinality, in symbols or words, into a Cardinality type */
+function parseCardinality(str: string): Cardinality {
+  switch (str.toLowerCase()) {
+    case '||': case 'one': case 'only one': case '1':
+      return 'one'
+    case '|o': case 'o|': case 'zero or one': case 'one or zero':
+      return 'zero-one'
+    case '}|': case '|{': case 'one or more': case 'one or many': case 'many(1)': case '1+':
+      return 'many'
+    case '}o': case 'o{': case 'zero or more': case 'zero or many': case 'many': case 'many(0)': case '0+':
+      return 'zero-many'
+  }
+  // `u` (MD_PARENT) has no marker here: fail, so the diagram is left as code rather than drawn with another
+  throw new Error(`Cardinality "${str}" is not drawn`)
 }

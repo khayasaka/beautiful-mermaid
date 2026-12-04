@@ -19,6 +19,7 @@
 import type { ElkNode, ElkExtendedEdge, LayoutOptions } from 'elkjs'
 import type {
   MermaidGraph,
+  NodeRoom,
   MermaidSubgraph,
   MermaidEdge,
   Direction,
@@ -33,6 +34,7 @@ import { FONT_SIZES, FONT_WEIGHTS, NODE_PADDING, ARROW_HEAD } from './styles.ts'
 import { measureMultilineText } from './text-metrics.ts'
 import { elkLayoutSync } from './elk-instance.ts'
 import { clipEdgeToShape } from './shape-clipping.ts'
+import { splitNotes, placeNotes } from './note-placement.ts'
 
 // ============================================================================
 // Layout options
@@ -64,7 +66,25 @@ function directionToElk(dir: MermaidGraph['direction']): string {
 // Node sizing (same logic as Dagre adapter)
 // ============================================================================
 
-function estimateNodeSize(id: string, label: string, shape: string): { width: number; height: number } {
+/** A node's size with the room laid out around it for its notes, if it has any (note-placement.ts) */
+function withRoom(size: { width: number; height: number }, room: NodeRoom | undefined): { width: number; height: number } {
+  if (room === undefined) return size
+  return {
+    width: Math.max(size.width, room.minWidth) + room.left + room.right,
+    height: Math.max(size.height, room.minHeight) + room.top + room.bottom,
+  }
+}
+
+function estimateNodeSize(id: string, label: string, shape: string, direction: Direction = 'TD'): { width: number; height: number } {
+  // Fork and join bars, and choice diamonds, are sized as Mermaid sizes them (forkJoin.ts, choice.ts):
+  // the bar's long side faces the edges, so it stands upright in LR and RL
+  if (shape === 'state-fork') {
+    return direction === 'LR' || direction === 'RL' ? { width: 10, height: 70 } : { width: 70, height: 10 }
+  }
+  if (shape === 'state-choice') {
+    return { width: 28, height: 28 }
+  }
+
   const metrics = measureMultilineText(label, FONT_SIZES.nodeLabel, FONT_WEIGHTS.nodeLabel)
 
   let width = metrics.width + NODE_PADDING.horizontal * 2
@@ -262,7 +282,7 @@ function mermaidToElk(
   // Add top-level nodes (those not in any subgraph)
   for (const [id, node] of graph.nodes) {
     if (!subgraphNodeIds.has(id) && !subgraphIds.has(id)) {
-      const size = estimateNodeSize(id, node.label, node.shape)
+      const size = withRoom(estimateNodeSize(id, node.label, node.shape, graph.direction), graph.nodeRoom?.get(id))
       elkGraph.children!.push({
         id,
         width: size.width,
@@ -384,7 +404,7 @@ function subgraphToElk(
   for (const nodeId of sg.nodeIds) {
     const node = graph.nodes.get(nodeId)
     if (node) {
-      const size = estimateNodeSize(nodeId, node.label, node.shape)
+      const size = withRoom(estimateNodeSize(nodeId, node.label, node.shape, sg.direction ?? graph.direction), graph.nodeRoom?.get(nodeId))
       elkNode.children!.push({
         id: nodeId,
         width: size.width,
@@ -782,6 +802,8 @@ function extractEdgesRecursively(
       style: originalEdge.style,
       hasArrowStart: originalEdge.hasArrowStart,
       hasArrowEnd: originalEdge.hasArrowEnd,
+      startKind: originalEdge.startKind,
+      endKind: originalEdge.endKind,
       points: orthogonalPoints,
       labelPosition,
       inlineStyle: resolveEdgeStyle(edgeIndex, graph),
@@ -1213,6 +1235,19 @@ function adjustJunctionForGroups(
 }
 
 /**
+ * Whether two edges draw the same at their starts (or ends): nothing, or the same
+ * marker. Bundled edges share that point, so one edge's marker would be read as
+ * the other's (an arrow on a plain line, a circle where a cross was written), or
+ * several markers would be drawn over each other.
+ */
+function sameEnd(a: PositionedEdge, b: PositionedEdge, end: 'start' | 'end'): boolean {
+  if (end === 'start') {
+    return a.hasArrowStart === b.hasArrowStart && (!a.hasArrowStart || (a.startKind ?? 'arrow') === (b.startKind ?? 'arrow'))
+  }
+  return a.hasArrowEnd === b.hasArrowEnd && (!a.hasArrowEnd || (a.endKind ?? 'arrow') === (b.endKind ?? 'arrow'))
+}
+
+/**
  * Bundle fan-out and fan-in edge paths so they share a common trunk segment.
  *
  * For fan-out (one source → N targets), all edges exit the source at the same
@@ -1222,7 +1257,8 @@ function adjustJunctionForGroups(
  * Junction points are placed outside subgraph boundaries so branches split
  * before entering a group, not inside it.
  *
- * Constraints: edges in a bundle must share the same style and have no labels.
+ * Constraints: edges in a bundle must share the same style, have no labels, and
+ * draw the same at the point they share (see sameEnd).
  * Self-loops and backward edges (against the graph direction) are excluded.
  */
 function bundleEdgePaths(
@@ -1252,6 +1288,8 @@ function bundleEdgePaths(
 
     const style = group[0]!.style
     if (group.some(e => e.label || e.style !== style)) continue
+    // The edges share their start point, so they must draw the same there
+    if (group.some(e => !sameEnd(e, group[0]!, 'start'))) continue
 
     const source = nodeMap.get(sourceId)
     if (!source) continue
@@ -1329,6 +1367,8 @@ function bundleEdgePaths(
 
     const style = group[0]!.style
     if (group.some(e => e.label || e.style !== style)) continue
+    // The edges share their end point, so they must draw the same there
+    if (group.some(e => !sameEnd(e, group[0]!, 'end'))) continue
 
     const target = nodeMap.get(targetId)
     if (!target) continue
@@ -1404,9 +1444,14 @@ export function layoutGraphSync(
   options: RenderOptions = {}
 ): PositionedGraph {
   const opts = { ...DEFAULTS, ...options }
-  const elkGraph = mermaidToElk(graph, opts)
+  // State diagram notes: their states are laid out with room beside them, and the notes go
+  // there after layout (note-placement.ts)
+  const sizeOf = (label: string, shape: string) => estimateNodeSize('', label, shape, graph.direction)
+  const { graph: laidOut, notes } = splitNotes(graph, sizeOf)
+  const elkGraph = mermaidToElk(laidOut, opts)
   const result = elkLayoutSync(elkGraph)
-  return elkToPositioned(result, graph, DEFAULTS.mergeEdges)
+  const positioned = elkToPositioned(result, laidOut, DEFAULTS.mergeEdges)
+  return placeNotes(positioned, laidOut, notes, sizeOf, opts.padding)
 }
 
 /**

@@ -34,8 +34,10 @@ import { renderGitGraphAscii } from './gitgraph.ts'
 import { renderTreemapAscii } from './treemap.ts'
 import { renderKanbanAscii } from './kanban.ts'
 import { renderRadarAscii } from './radar.ts'
+import { splitStateComposites, splitLinkedSubgraphs } from './sections.ts'
 import { detectColorMode, DEFAULT_ASCII_THEME, diagramColorsToAsciiTheme } from './ansi.ts'
 import type { AsciiConfig, AsciiTheme, ColorMode } from './types.ts'
+import type { MermaidGraph } from '../types.ts'
 
 // Re-export types for external use
 export type { AsciiTheme, ColorMode }
@@ -187,33 +189,45 @@ export function renderMermaidASCII(
       // Flowchart + state diagram pipeline (original)
       const parsed = parseMermaid(text)
 
-      // Normalize direction for grid layout.
-      // BT is laid out as TD then flipped vertically after drawing.
-      // RL is treated as LR (full RL support not yet implemented).
-      if (parsed.direction === 'LR' || parsed.direction === 'RL') {
-        config.graphDirection = 'LR'
-      } else {
-        config.graphDirection = 'TD'
-      }
-
-      const graph = convertToAsciiGraph(parsed, config)
-      createMapping(graph)
-      drawGraph(graph)
-
-      // BT: flip the finished canvas vertically so the flow runs bottom→top.
-      // The grid layout ran as TD; flipping + character remapping produces BT.
-      if (parsed.direction === 'BT') {
-        flipCanvasVertically(graph.canvas)
-        flipRoleCanvasVertically(graph.roleCanvas)
-      }
-
-      return canvasToString(graph.canvas, {
-        roleCanvas: graph.roleCanvas,
-        colorMode,
-        theme,
-      })
+      // A state diagram with composite states, or a flowchart with edges to subgraphs, is
+      // drawn as sections: the top level, then each split subgraph's contents (see sections.ts)
+      const isState = /^statediagram(-v2)?\s*$/.test(text.trim().split('\n')[0]?.trim().toLowerCase() ?? '')
+      const sections = isState ? splitStateComposites(parsed) : splitLinkedSubgraphs(parsed)
+      return sections
+        .filter(section => section.nodes.size > 0 || sections.length === 1)
+        .map(section => renderGraphAscii(section, { ...config }, colorMode, theme))
+        .join('\n\n')
     }
   }
+}
+
+/** Draw a flowchart or state diagram graph with the grid layout. */
+function renderGraphAscii(parsed: MermaidGraph, config: AsciiConfig, colorMode: ColorMode, theme: AsciiTheme): string {
+  // Normalize direction for grid layout.
+  // BT is laid out as TD then flipped vertically after drawing.
+  // RL is treated as LR (full RL support not yet implemented).
+  if (parsed.direction === 'LR' || parsed.direction === 'RL') {
+    config.graphDirection = 'LR'
+  } else {
+    config.graphDirection = 'TD'
+  }
+
+  const graph = convertToAsciiGraph(parsed, config)
+  createMapping(graph)
+  drawGraph(graph)
+
+  // BT: flip the finished canvas vertically so the flow runs bottom→top.
+  // The grid layout ran as TD; flipping + character remapping produces BT.
+  if (parsed.direction === 'BT') {
+    flipCanvasVertically(graph.canvas)
+    flipRoleCanvasVertically(graph.roleCanvas)
+  }
+
+  return canvasToString(graph.canvas, {
+    roleCanvas: graph.roleCanvas,
+    colorMode,
+    theme,
+  })
 }
 
 /** @deprecated Use `renderMermaidASCII` */

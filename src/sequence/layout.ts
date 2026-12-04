@@ -71,7 +71,10 @@ export function layoutSequenceDiagram(
   let currentX = SEQ.padding + actorWidths[0]! / 2
   for (let i = 0; i < diagram.actors.length; i++) {
     if (i > 0) {
-      const minGap = Math.max(SEQ.actorGap, (actorWidths[i - 1]! + actorWidths[i]!) / 2 + 40)
+      let minGap = Math.max(SEQ.actorGap, (actorWidths[i - 1]! + actorWidths[i]!) / 2 + 40)
+      // A created actor's message stops at its box, not its lifeline: as Mermaid does,
+      // widen the gap by half the box so the message keeps room for its label
+      if (diagram.actors[i]!.createdAt !== undefined) minGap += actorWidths[i]! / 2
       currentX += minGap
     }
     actorCenterX.push(currentX)
@@ -83,8 +86,8 @@ export function layoutSequenceDiagram(
     actorIndex.set(diagram.actors[i]!.id, i)
   }
 
-  // 2. Position actors at the top
-  const actorY = SEQ.padding
+  // 2. Position actors at the top, under a row for the boxes' labels where there are boxes
+  const actorY = SEQ.padding + (diagram.boxes?.length ? BOX_LABEL_ROW : 0)
   const actors: PositionedActor[] = diagram.actors.map((a, i) => ({
     id: a.id,
     label: a.label,
@@ -132,6 +135,36 @@ export function layoutSequenceDiagram(
   const activations: Activation[] = []
   const nestingOffset = 4 // Horizontal offset per nesting level
 
+  /** Starts an activation of the actor at y, nested in any it already has */
+  const activate = (actorId: string, y: number): void => {
+    if (!activationStacks.has(actorId)) activationStacks.set(actorId, [])
+    const stack = activationStacks.get(actorId)!
+    const depth = stack.length // Current depth before pushing
+    stack.push({ startY: y, depth })
+  }
+  /** Ends the actor's innermost activation at y */
+  const deactivate = (actorId: string, y: number): void => {
+    const stack = activationStacks.get(actorId)
+    if (!stack || stack.length === 0) return
+    const { startY, depth } = stack.pop()!
+    const idx = actorIndex.get(actorId) ?? 0
+    // Offset nested activations to the right for visual distinction
+    const xOffset = depth * nestingOffset
+    activations.push({
+      actorId,
+      x: actorCenterX[idx]! - SEQ.activationWidth / 2 + xOffset,
+      topY: startY,
+      bottomY: y,
+      width: SEQ.activationWidth,
+    })
+  }
+  // `activate X` lines before the first message start at it
+  for (const event of diagram.activationEvents ?? []) {
+    if (event.afterIndex === -1 && event.activate) activate(event.actorId, messageY)
+  }
+  // Destroyed actors (by index): the y where the lifeline ends in its cross
+  const destroyedY = new Map<number, number>()
+
   for (let msgIdx = 0; msgIdx < diagram.messages.length; msgIdx++) {
     const msg = diagram.messages[msgIdx]!
     const fromIdx = actorIndex.get(msg.from) ?? 0
@@ -143,7 +176,14 @@ export function layoutSequenceDiagram(
     if (extra > 0) messageY += extra
 
     const x1 = actorCenterX[fromIdx]!
-    const x2 = actorCenterX[toIdx]!
+    let x2 = actorCenterX[toIdx]!
+    // The message that creates its target: the target's box is drawn on the message's line,
+    // and the message stops at the box's near side (Mermaid's adjustCreatedDestroyedData)
+    const creates = !isSelf && diagram.actors[toIdx]!.createdAt === msgIdx
+    if (creates) {
+      x2 += (x2 > x1 ? -1 : 1) * actorWidths[toIdx]! / 2
+      actors[toIdx]!.y = messageY - SEQ.actorHeight / 2
+    }
 
     messages.push({
       from: msg.from,
@@ -151,40 +191,34 @@ export function layoutSequenceDiagram(
       label: msg.label,
       lineStyle: msg.lineStyle,
       arrowHead: msg.arrowHead,
+      ...(msg.bidirectional ? { bidirectional: true } : {}),
+      ...(msg.number !== undefined ? { number: msg.number } : {}),
       x1, x2,
       y: messageY,
       isSelf,
     })
 
     // Handle activation - track nesting depth for visual offset
-    if (msg.activate) {
-      if (!activationStacks.has(msg.to)) {
-        activationStacks.set(msg.to, [])
-      }
-      const stack = activationStacks.get(msg.to)!
-      const depth = stack.length // Current depth before pushing
-      stack.push({ startY: messageY, depth })
+    if (msg.activate) activate(msg.to, messageY)
+    if (msg.deactivate) deactivate(msg.from, messageY)
+    // `activate X` / `deactivate X` lines after this message start or end X's activation at it
+    for (const event of diagram.activationEvents ?? []) {
+      if (event.afterIndex !== msgIdx) continue
+      if (event.activate) activate(event.actorId, messageY)
+      else deactivate(event.actorId, messageY)
     }
 
-    if (msg.deactivate) {
-      const stack = activationStacks.get(msg.from)
-      if (stack && stack.length > 0) {
-        const { startY, depth } = stack.pop()!
-        const idx = actorIndex.get(msg.from) ?? 0
-        // Offset nested activations to the right for visual distinction
-        const xOffset = depth * nestingOffset
-        activations.push({
-          actorId: msg.from,
-          x: actorCenterX[idx]! - SEQ.activationWidth / 2 + xOffset,
-          topY: startY,
-          bottomY: messageY,
-          width: SEQ.activationWidth,
-        })
+    // The message that destroys an actor (to or from it) ends its lifeline in a cross just below
+    for (const id of [msg.to, msg.from]) {
+      const i = actorIndex.get(id)
+      if (i !== undefined && diagram.actors[i]!.destroyedAt === msgIdx && !destroyedY.has(i)) {
+        destroyedY.set(i, messageY + (isSelf ? SEQ.selfMessageHeight - 10 : 0) + DESTROY_GAP)
       }
     }
 
-    // Advance messageY past the message itself
+    // Advance messageY past the message itself, and past the lower half of a box it created
     messageY += isSelf ? SEQ.selfMessageHeight + SEQ.messageRowHeight : SEQ.messageRowHeight
+    if (creates) messageY += SEQ.actorHeight / 2
 
     // Position notes that appear after this message.
     // Notes start below the self-message loop (if self) or below the arrow,
@@ -251,7 +285,8 @@ export function layoutSequenceDiagram(
         actorId,
         x: actorCenterX[idx]! - SEQ.activationWidth / 2 + xOffset,
         topY: startY,
-        bottomY: messageY - SEQ.messageRowHeight / 2,
+        // A destroyed actor's activation ends where its cross begins, so the cross stays visible
+        bottomY: Math.min(messageY - SEQ.messageRowHeight / 2, (destroyedY.get(idx) ?? Infinity) - DESTROY_GAP / 2),
         width: SEQ.activationWidth,
       })
     }
@@ -386,16 +421,27 @@ export function layoutSequenceDiagram(
   }
 
   // 7. Calculate final lifelines (after shift so X positions are correct)
+  // A created actor's lifeline starts under its box, lower down; a destroyed one's ends at its cross
   const lifelines: Lifeline[] = diagram.actors.map((a, i) => ({
     actorId: a.id,
     x: actorCenterX[i]!,
-    topY: actorY + SEQ.actorHeight,
-    bottomY: diagramBottom - SEQ.padding,
+    topY: actors[i]!.y + SEQ.actorHeight,
+    bottomY: destroyedY.get(i) ?? diagramBottom - SEQ.padding,
+    ...(destroyedY.has(i) ? { destroyed: true } : {}),
   }))
 
   // 8. Calculate diagram dimensions from the bounding box
   const diagramWidth = globalMaxX + shiftX + SEQ.padding
   const diagramHeight = diagramBottom
+
+  // 9. Box frames: around their participants' columns, from the label row to the lifelines' end
+  const boxes = (diagram.boxes ?? []).filter(b => b.actorIds.length > 0).map(box => {
+    const members = actors.filter(a => box.actorIds.includes(a.id))
+    const left = Math.min(...members.map(a => a.x - a.width / 2)) - BOX_MARGIN
+    const right = Math.max(...members.map(a => a.x + a.width / 2)) + BOX_MARGIN
+    const top = actorY - BOX_LABEL_ROW
+    return { label: box.label, x: left, y: top, width: right - left, height: diagramBottom - SEQ.padding + BOX_MARGIN - top }
+  })
 
   return {
     width: Math.max(diagramWidth, 200),
@@ -406,5 +452,13 @@ export function layoutSequenceDiagram(
     activations,
     blocks,
     notes,
+    ...(boxes.length > 0 ? { boxes } : {}),
   }
 }
+
+/** The row above the participants that holds the boxes' labels */
+const BOX_LABEL_ROW = 24
+/** Room between a box's frame and its participants */
+const BOX_MARGIN = 10
+/** How far below the destroying message a destroyed actor's lifeline ends in its cross */
+const DESTROY_GAP = 14
