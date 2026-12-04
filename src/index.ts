@@ -71,12 +71,15 @@ import { renderTreemapSvg } from './treemap/renderer.ts'
 import { parseKanbanDiagram } from './kanban/parser.ts'
 import { layoutKanbanDiagram } from './kanban/layout.ts'
 import { renderKanbanSvg } from './kanban/renderer.ts'
+import { parseRadarDiagram } from './radar/parser.ts'
+import { layoutRadarDiagram } from './radar/layout.ts'
+import { renderRadarSvg } from './radar/renderer.ts'
 
 /**
  * Detect the diagram type from the mermaid source text.
  * Returns the type keyword used for routing to the correct pipeline.
  */
-function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' | 'kanban' {
+function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' | 'kanban' | 'radar' {
   const firstLine = text.trim().split(/[\n;]/)[0]?.trim().toLowerCase() ?? ''
 
   if (/^xychart(-beta)?\b/.test(firstLine)) return 'xychart'
@@ -94,6 +97,8 @@ function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | '
   if (/^treemap(?:-beta)?(?:\s|$)/.test(firstLine)) return 'treemap'
   // kanban, in any case (the line is lowercased above), as Mermaid reads it
   if (/^kanban(?:\s|$)/.test(firstLine)) return 'kanban'
+  // radar-beta, radar-beta: or radar-beta followed by a statement; the parser rejects a capitalized header, as Mermaid does
+  if (/^radar-beta(?:[\s:]|$)/.test(firstLine)) return 'radar'
 
   // Default: flowchart/state (handled by parseMermaid internally)
   return 'flowchart'
@@ -228,6 +233,12 @@ function drawSVG(text: string, options: RenderOptions): string {
       const chart = parseKanbanDiagram(text.split('\n'))
       const positioned = layoutKanbanDiagram(chart, options)
       return renderKanbanSvg(positioned, colors, font, transparent)
+    }
+    case 'radar': {
+      // Statements need no line breaks between them, so the text is parsed whole
+      const chart = parseRadarDiagram(text)
+      const positioned = layoutRadarDiagram(chart, options)
+      return renderRadarSvg(positioned, colors, font, transparent)
     }
     case 'flowchart':
     default: {
