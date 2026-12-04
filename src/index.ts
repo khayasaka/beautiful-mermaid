@@ -68,12 +68,15 @@ import { renderGitGraphSvg } from './gitgraph/renderer.ts'
 import { parseTreemapDiagram } from './treemap/parser.ts'
 import { layoutTreemapDiagram } from './treemap/layout.ts'
 import { renderTreemapSvg } from './treemap/renderer.ts'
+import { parseKanbanDiagram } from './kanban/parser.ts'
+import { layoutKanbanDiagram } from './kanban/layout.ts'
+import { renderKanbanSvg } from './kanban/renderer.ts'
 
 /**
  * Detect the diagram type from the mermaid source text.
  * Returns the type keyword used for routing to the correct pipeline.
  */
-function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' {
+function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' | 'kanban' {
   const firstLine = text.trim().split(/[\n;]/)[0]?.trim().toLowerCase() ?? ''
 
   if (/^xychart(-beta)?\b/.test(firstLine)) return 'xychart'
@@ -89,6 +92,8 @@ function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | '
   if (/^gitgraph(?:[\s:]|$)/.test(firstLine)) return 'gitgraph'
   // treemap-beta or treemap; the parser rejects what Mermaid rejects, such as a capitalized header
   if (/^treemap(?:-beta)?(?:\s|$)/.test(firstLine)) return 'treemap'
+  // kanban, in any case (the line is lowercased above), as Mermaid reads it
+  if (/^kanban(?:\s|$)/.test(firstLine)) return 'kanban'
 
   // Default: flowchart/state (handled by parseMermaid internally)
   return 'flowchart'
@@ -217,6 +222,12 @@ function drawSVG(text: string, options: RenderOptions): string {
       const chart = parseTreemapDiagram(rawLines)
       const positioned = layoutTreemapDiagram(chart, options)
       return renderTreemapSvg(positioned, colors, font, transparent)
+    }
+    case 'kanban': {
+      // The columns depend on the indentation, and @{ … } may run over lines, so the lines are passed as written
+      const chart = parseKanbanDiagram(text.split('\n'))
+      const positioned = layoutKanbanDiagram(chart, options)
+      return renderKanbanSvg(positioned, colors, font, transparent)
     }
     case 'flowchart':
     default: {

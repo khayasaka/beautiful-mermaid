@@ -32,6 +32,7 @@ import { renderQuadrantAscii } from './quadrant.ts'
 import { renderGanttAscii } from './gantt.ts'
 import { renderGitGraphAscii } from './gitgraph.ts'
 import { renderTreemapAscii } from './treemap.ts'
+import { renderKanbanAscii } from './kanban.ts'
 import { detectColorMode, DEFAULT_ASCII_THEME, diagramColorsToAsciiTheme } from './ansi.ts'
 import type { AsciiConfig, AsciiTheme, ColorMode } from './types.ts'
 
@@ -67,7 +68,7 @@ export interface AsciiRenderOptions {
  * Detect the diagram type from the mermaid source text.
  * Mirrors the detection logic in src/index.ts for the SVG renderer.
  */
-function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' {
+function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' | 'kanban' {
   const firstLine = text.trim().split('\n')[0]?.trim().toLowerCase() ?? ''
 
   if (/^xychart(-beta)?\b/.test(firstLine)) return 'xychart'
@@ -83,6 +84,8 @@ function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | '
   if (/^gitgraph(?:[\s:]|$)/.test(firstLine)) return 'gitgraph'
   // treemap-beta or treemap; the parser rejects what Mermaid rejects, such as a capitalized header
   if (/^treemap(?:-beta)?(?:\s|$)/.test(firstLine)) return 'treemap'
+  // kanban, in any case (the line is lowercased above), as Mermaid reads it
+  if (/^kanban(?:\s|$)/.test(firstLine)) return 'kanban'
 
   // Default: flowchart/state (handled by parseMermaid internally)
   return 'flowchart'
@@ -169,6 +172,9 @@ export function renderMermaidASCII(
 
     case 'treemap':
       return renderTreemapAscii(text, config, colorMode, theme)
+
+    case 'kanban':
+      return renderKanbanAscii(text, config, colorMode, theme)
 
     case 'flowchart':
     default: {
