@@ -65,12 +65,15 @@ import { renderGanttSvg } from './gantt/renderer.ts'
 import { parseGitGraph } from './gitgraph/parser.ts'
 import { layoutGitGraph } from './gitgraph/layout.ts'
 import { renderGitGraphSvg } from './gitgraph/renderer.ts'
+import { parseTreemapDiagram } from './treemap/parser.ts'
+import { layoutTreemapDiagram } from './treemap/layout.ts'
+import { renderTreemapSvg } from './treemap/renderer.ts'
 
 /**
  * Detect the diagram type from the mermaid source text.
  * Returns the type keyword used for routing to the correct pipeline.
  */
-function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' {
+function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' {
   const firstLine = text.trim().split(/[\n;]/)[0]?.trim().toLowerCase() ?? ''
 
   if (/^xychart(-beta)?\b/.test(firstLine)) return 'xychart'
@@ -84,6 +87,8 @@ function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | '
   if (/^gantt(?:\s|$)/i.test(firstLine)) return 'gantt'
   // gitGraph, gitGraph: or gitGraph LR: (the line is lowercased above)
   if (/^gitgraph(?:[\s:]|$)/.test(firstLine)) return 'gitgraph'
+  // treemap-beta or treemap; the parser rejects what Mermaid rejects, such as a capitalized header
+  if (/^treemap(?:-beta)?(?:\s|$)/.test(firstLine)) return 'treemap'
 
   // Default: flowchart/state (handled by parseMermaid internally)
   return 'flowchart'
@@ -205,6 +210,13 @@ function drawSVG(text: string, options: RenderOptions): string {
       const graph = parseGitGraph(lines)
       const positioned = layoutGitGraph(graph, options)
       return renderGitGraphSvg(positioned, colors, font, transparent)
+    }
+    case 'treemap': {
+      // The nesting depends on the indentation, so the lines are passed untrimmed
+      const rawLines = text.split('\n').filter(l => l.trim().length > 0 && !l.trim().startsWith('%%'))
+      const chart = parseTreemapDiagram(rawLines)
+      const positioned = layoutTreemapDiagram(chart, options)
+      return renderTreemapSvg(positioned, colors, font, transparent)
     }
     case 'flowchart':
     default: {
