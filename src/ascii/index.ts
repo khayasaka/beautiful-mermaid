@@ -36,6 +36,7 @@ import { renderKanbanAscii } from './kanban.ts'
 import { renderRadarAscii } from './radar.ts'
 import { renderSwimlaneAscii } from './swimlane.ts'
 import { renderTreeViewAscii } from './treeview.ts'
+import { renderIshikawaAscii } from './ishikawa.ts'
 import { splitStateComposites, splitLinkedSubgraphs } from './sections.ts'
 import { detectColorMode, DEFAULT_ASCII_THEME, diagramColorsToAsciiTheme } from './ansi.ts'
 import type { AsciiConfig, AsciiTheme, ColorMode } from './types.ts'
@@ -73,7 +74,7 @@ export interface AsciiRenderOptions {
  * Detect the diagram type from the mermaid source text.
  * Mirrors the detection logic in src/index.ts for the SVG renderer.
  */
-function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' | 'kanban' | 'radar' | 'swimlane' | 'treeview' {
+function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' | 'kanban' | 'radar' | 'swimlane' | 'treeview' | 'ishikawa' {
   const firstLine = text.trim().split('\n')[0]?.trim().toLowerCase() ?? ''
 
   if (/^xychart(-beta)?\b/.test(firstLine)) return 'xychart'
@@ -97,6 +98,8 @@ function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | '
   if (/^swimlane-beta(?:\s|$)/.test(firstLine)) return 'swimlane'
   // treeView-beta; the parser rejects any other case, as Mermaid does
   if (/^treeview-beta(?:\s|$)/.test(firstLine)) return 'treeview'
+  // ishikawa-beta or ishikawa, in any case, as Mermaid's detector reads it
+  if (/^ishikawa(?:-beta)?\b/.test(firstLine)) return 'ishikawa'
 
   // Default: flowchart/state (handled by parseMermaid internally)
   return 'flowchart'
@@ -195,6 +198,9 @@ export function renderMermaidASCII(
 
     case 'treeview':
       return renderTreeViewAscii(text, config, colorMode, theme)
+
+    case 'ishikawa':
+      return renderIshikawaAscii(text, config, colorMode, theme)
 
     case 'flowchart':
     default: {

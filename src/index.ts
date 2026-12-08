@@ -80,12 +80,15 @@ import { renderSwimlaneSvg } from './swimlane/renderer.ts'
 import { parseTreeViewDiagram } from './treeview/parser.ts'
 import { layoutTreeViewDiagram } from './treeview/layout.ts'
 import { renderTreeViewSvg } from './treeview/renderer.ts'
+import { parseIshikawaDiagram } from './ishikawa/parser.ts'
+import { layoutIshikawaDiagram } from './ishikawa/layout.ts'
+import { renderIshikawaSvg } from './ishikawa/renderer.ts'
 
 /**
  * Detect the diagram type from the mermaid source text.
  * Returns the type keyword used for routing to the correct pipeline.
  */
-function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' | 'kanban' | 'radar' | 'swimlane' | 'treeview' {
+function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' | 'kanban' | 'radar' | 'swimlane' | 'treeview' | 'ishikawa' {
   const firstLine = text.trim().split(/[\n;]/)[0]?.trim().toLowerCase() ?? ''
 
   if (/^xychart(-beta)?\b/.test(firstLine)) return 'xychart'
@@ -109,6 +112,8 @@ function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | '
   if (/^swimlane-beta(?:\s|$)/.test(firstLine)) return 'swimlane'
   // treeView-beta; the parser rejects any other case, as Mermaid does
   if (/^treeview-beta(?:\s|$)/.test(firstLine)) return 'treeview'
+  // ishikawa-beta or ishikawa, in any case, as Mermaid's detector reads it
+  if (/^ishikawa(?:-beta)?\b/.test(firstLine)) return 'ishikawa'
 
   // Default: flowchart/state (handled by parseMermaid internally)
   return 'flowchart'
@@ -260,6 +265,12 @@ function drawSVG(text: string, options: RenderOptions): string {
       const chart = parseTreeViewDiagram(text)
       const positioned = layoutTreeViewDiagram(chart, options)
       return renderTreeViewSvg(positioned, colors, font, transparent)
+    }
+    case 'ishikawa': {
+      // The causes depend on the indentation, so the text is passed as written
+      const chart = parseIshikawaDiagram(text)
+      const positioned = layoutIshikawaDiagram(chart, options)
+      return renderIshikawaSvg(positioned, colors, font, transparent)
     }
     case 'flowchart':
     default: {
