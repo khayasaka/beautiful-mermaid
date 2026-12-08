@@ -1441,7 +1441,9 @@ function bundleEdgePaths(
  */
 export function layoutGraphSync(
   graph: MermaidGraph,
-  options: RenderOptions = {}
+  options: RenderOptions = {},
+  /** ELK layout options set over the defaults, for diagrams laid out on a flowchart (swimlane) */
+  elkOptions: Record<string, string> = {}
 ): PositionedGraph {
   const opts = { ...DEFAULTS, ...options }
   // State diagram notes: their states are laid out with room beside them, and the notes go
@@ -1449,6 +1451,7 @@ export function layoutGraphSync(
   const sizeOf = (label: string, shape: string) => estimateNodeSize('', label, shape, graph.direction)
   const { graph: laidOut, notes } = splitNotes(graph, sizeOf)
   const elkGraph = mermaidToElk(laidOut, opts)
+  elkGraph.layoutOptions = { ...elkGraph.layoutOptions, ...elkOptions }
   const result = elkLayoutSync(elkGraph)
   const positioned = elkToPositioned(result, laidOut, DEFAULTS.mergeEdges)
   return placeNotes(positioned, laidOut, notes, sizeOf, opts.padding)

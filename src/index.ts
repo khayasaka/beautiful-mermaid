@@ -74,12 +74,18 @@ import { renderKanbanSvg } from './kanban/renderer.ts'
 import { parseRadarDiagram } from './radar/parser.ts'
 import { layoutRadarDiagram } from './radar/layout.ts'
 import { renderRadarSvg } from './radar/renderer.ts'
+import { parseSwimlaneDiagram } from './swimlane/parser.ts'
+import { layoutSwimlaneDiagram } from './swimlane/layout.ts'
+import { renderSwimlaneSvg } from './swimlane/renderer.ts'
+import { parseTreeViewDiagram } from './treeview/parser.ts'
+import { layoutTreeViewDiagram } from './treeview/layout.ts'
+import { renderTreeViewSvg } from './treeview/renderer.ts'
 
 /**
  * Detect the diagram type from the mermaid source text.
  * Returns the type keyword used for routing to the correct pipeline.
  */
-function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' | 'kanban' | 'radar' {
+function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | 'er' | 'xychart' | 'pie' | 'timeline' | 'mindmap' | 'quadrant' | 'gantt' | 'gitgraph' | 'treemap' | 'kanban' | 'radar' | 'swimlane' | 'treeview' {
   const firstLine = text.trim().split(/[\n;]/)[0]?.trim().toLowerCase() ?? ''
 
   if (/^xychart(-beta)?\b/.test(firstLine)) return 'xychart'
@@ -99,6 +105,10 @@ function detectDiagramType(text: string): 'flowchart' | 'sequence' | 'class' | '
   if (/^kanban(?:\s|$)/.test(firstLine)) return 'kanban'
   // radar-beta, radar-beta: or radar-beta followed by a statement; the parser rejects a capitalized header, as Mermaid does
   if (/^radar-beta(?:[\s:]|$)/.test(firstLine)) return 'radar'
+  // swimlane-beta, optionally followed by a direction; the parser rejects a capitalized header
+  if (/^swimlane-beta(?:\s|$)/.test(firstLine)) return 'swimlane'
+  // treeView-beta; the parser rejects any other case, as Mermaid does
+  if (/^treeview-beta(?:\s|$)/.test(firstLine)) return 'treeview'
 
   // Default: flowchart/state (handled by parseMermaid internally)
   return 'flowchart'
@@ -239,6 +249,17 @@ function drawSVG(text: string, options: RenderOptions): string {
       const chart = parseRadarDiagram(text)
       const positioned = layoutRadarDiagram(chart, options)
       return renderRadarSvg(positioned, colors, font, transparent)
+    }
+    case 'swimlane': {
+      const chart = parseSwimlaneDiagram(text)
+      const positioned = layoutSwimlaneDiagram(chart, options)
+      return renderSwimlaneSvg(positioned, colors, font, transparent)
+    }
+    case 'treeview': {
+      // The tree depends on the indentation, so the text is passed as written
+      const chart = parseTreeViewDiagram(text)
+      const positioned = layoutTreeViewDiagram(chart, options)
+      return renderTreeViewSvg(positioned, colors, font, transparent)
     }
     case 'flowchart':
     default: {

@@ -36,7 +36,9 @@ export function renderSvg(
   graph: PositionedGraph,
   colors: DiagramColors,
   font: string = 'Inter',
-  transparent: boolean = false
+  transparent: boolean = false,
+  /** Markup drawn under the edges (`under`) and over the nodes (`over`), such as a swimlane diagram's lanes */
+  layers: { under?: string[]; over?: string[] } = {}
 ): string {
   const parts: string[] = []
 
@@ -72,6 +74,7 @@ export function renderSvg(
   for (const group of graph.groups) {
     parts.push(renderGroup(group, font))
   }
+  parts.push(...(layers.under ?? []))
 
   // 2. Edges (polylines — rendered behind nodes)
   // Each edge is a <polyline> with semantic data-* attributes
@@ -91,6 +94,7 @@ export function renderSvg(
   for (const node of graph.nodes) {
     parts.push(renderNode(node, font))
   }
+  parts.push(...(layers.over ?? []))
 
   parts.push('</svg>')
 
@@ -358,7 +362,7 @@ function dist(a: Point, b: Point): number {
  * - data-label: display label text
  * - data-shape: shape type (rectangle, diamond, circle, etc.)
  */
-function renderNode(node: PositionedNode, font: string): string {
+export function renderNode(node: PositionedNode, font: string): string {
   const shape = renderNodeShape(node)
   const label = renderNodeLabel(node, font)
 
