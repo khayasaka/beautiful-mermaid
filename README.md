@@ -19,6 +19,19 @@ Ultra-fast, fully themeable, zero DOM dependencies. Built for the AI era.
 
 ---
 
+## About this fork
+
+This is a fork of [lukilabs/beautiful-mermaid](https://github.com/lukilabs/beautiful-mermaid) 1.1.3, kept on the `mermaid-tint` branch for [claude-mod-mermaid-tint](https://github.com/khayasaka/claude-mod-mermaid-tint), which draws the Mermaid diagrams in Claude Code replies. On top of upstream it has:
+
+- [Pull request #150](https://github.com/lukilabs/beautiful-mermaid/pull/150): pie charts, timelines, mindmaps and quadrant charts
+- Gantt charts, git graphs, treemaps, kanban boards, radar charts, swimlane diagrams, tree views and Ishikawa diagrams, in SVG and ASCII
+- Quadrant charts redrawn in Mermaid's layout, with point styles
+- A `measureText` option that replaces the built-in text width estimate
+- Text that wraps by Japanese line breaking rules (kinsoku) in kanban boards, swimlane diagrams, tree views and Ishikawa diagrams
+- Fixes to places where flowcharts, state, class, ER and sequence diagrams, pie charts and mindmaps were drawn or read differently from Mermaid
+
+It is not published to npm: `npm install beautiful-mermaid` installs the upstream package. The built `dist/index.js` is committed on this branch; to build it yourself, run `bun install --ignore-scripts`, then `npx tsup`.
+
 ## Why We Built This
 
 Diagrams are essential for AI-assisted programming. When you're working with an AI coding assistant, being able to visualize data flows, state machines, and system architecture—directly in your terminal or chat interface—makes complex concepts instantly graspable.
@@ -37,7 +50,7 @@ The ASCII rendering engine is based on [mermaid-ascii](https://github.com/Alexan
 
 ## Features
 
-- **10 diagram types** — Flowcharts, State, Sequence, Class, ER, XY Charts (bar, line, combined), Pie, Timeline, Mindmap, and Quadrant
+- **18 diagram types** — Flowcharts, State, Sequence, Class, ER, XY Charts (bar, line, combined), Pie, Timeline, Mindmap, Quadrant, Gantt, Git Graph, Treemap, Kanban, Radar, Swimlane, Tree View, and Ishikawa
 - **Dual output** — SVG for rich UIs, ASCII/Unicode for terminals
 - **Synchronous rendering** — No async, no flash. Works with React `useMemo()`
 - **15 built-in themes** — And dead simple to add your own
@@ -397,7 +410,126 @@ quadrantChart
   Campaign A: [0.3, 0.6]
 ```
 
-2×2 grid with axis labels, quadrant labels, and plotted points.
+2×2 grid with axis labels, quadrant labels, and plotted points, laid out as in Mermaid. Points take `radius`, `color`, `stroke-color` and `stroke-width`, inline or through `classDef`.
+
+### Gantt Charts
+
+```
+gantt
+  title Store launch
+  dateFormat YYYY-MM-DD
+  axisFormat %b %d
+  section Build
+    Catalog      :done, cat, 2026-01-05, 10d
+    Checkout     :active, pay, after cat, 12d
+  section Launch
+    Load testing :crit, load, after pay, 5d
+    Go live      :milestone, after load, 0d
+    Marketing    :after load, 14d
+```
+
+Tasks as bars on a date axis, grouped by section. `done`, `active`, `crit` and `milestone` tags, and `after` dependencies.
+
+### Git Graphs
+
+```
+gitGraph
+  commit id: "init"
+  branch feature/cart
+  commit id: "cart model"
+  checkout main
+  commit id: "fix prices"
+  merge feature/cart id: "merge cart" tag: "v1.0"
+```
+
+Branches as lanes of commits, with merges, cherry-picks, tags and commit types (`NORMAL`, `REVERSE`, `HIGHLIGHT`).
+
+### Treemaps
+
+```
+treemap-beta
+title Sales by category
+"Clothing"
+    "Shirts": 40
+    "Shoes": 25
+"Electronics"
+    "Phones": 35
+"Books": 20
+```
+
+Nested boxes sized by value in SVG; a tree with a bar per value in ASCII.
+
+### Kanban Boards
+
+```
+kanban
+  todo[To do]
+    a[Gift wrapping]@{ priority: 'Low' }
+  doing[In progress]
+    c[Checkout redesign]@{ assigned: 'Ana', priority: 'High' }
+  done[Done]
+    d[Search filters]@{ ticket: SHOP-12 }
+```
+
+Columns of cards with their `ticket`, `assigned` and `priority` in SVG; a list per column in ASCII.
+
+### Radar Charts
+
+```
+radar-beta
+  title Couriers compared
+  axis speed["Speed"], price["Price"], tracking["Tracking"]
+  axis reach["Reach"], care["Care"]
+  curve a["Courier A"]{5, 2, 4, 3, 4}
+  curve b["Courier B"]{3, 5, 2, 4, 3}
+  max 5
+```
+
+Curves around a center in SVG; a bar per curve under each axis in ASCII.
+
+### Swimlane Diagrams
+
+```
+swimlane-beta LR
+  subgraph customer [Customer]
+    order[Place order]
+  end
+  subgraph shop [Shop]
+    check{In stock?}
+    pack[Pack]
+  end
+  order --> check
+  check -->|Yes| pack
+  check -->|No| order
+```
+
+Flowchart statements with the top-level subgraphs as lanes. Lanes of steps in SVG; a list of steps and the arrows leaving them per lane in ASCII.
+
+### Tree Views
+
+```
+treeView-beta
+shop/
+├── catalog/
+│   ├── products.json ## 1,240 items
+│   └── prices.csv
+└── README.md :::highlight
+```
+
+A tree of rows with lines from each parent. The depth comes from the indent or from `├──`, `└──` and `│`; `## text` adds a description and `:::highlight` highlights a row.
+
+### Ishikawa Diagrams
+
+```
+ishikawa-beta
+  Late deliveries
+    Warehouse
+      Picking errors
+    Courier
+      Missed pickups
+```
+
+A fishbone in SVG: the first node is the effect, and the nodes indented under it are its causes. In ASCII, the causes are a tree under the effect.
 
 ### Inline Edge Styling
 
@@ -574,6 +706,7 @@ Render a Mermaid diagram to SVG. Synchronous. Auto-detects diagram type.
 | `componentSpacing` | `number` | `24` | Spacing between disconnected components |
 | `thoroughness` | `number` | `3` | Crossing minimization trials (1-7, higher = better but slower) |
 | `interactive` | `boolean` | `false` | Enable hover tooltips on XY chart bars and data points |
+| `measureText` | `TextMeasurer?` | — | Measures the width in px of one line of text in the font the SVG is drawn with, in place of the built-in estimate (calibrated for Inter). Return `undefined` to keep the estimate |
 
 **XY Charts:** Diagrams starting with `xychart-beta` are auto-detected — no separate function needed. The `accent` color option drives the chart series color palette.
 
